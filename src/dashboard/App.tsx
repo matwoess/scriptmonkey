@@ -3,6 +3,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import CodeMirror, { type ViewUpdate } from "@uiw/react-codemirror";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { normalizeGrants, resolveGrants } from "../background/grant";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { ScriptIcon } from "../components/ScriptIcon";
 import type { ExtensionMessage, Script, UpdateInfo } from "../types";
@@ -1355,6 +1356,14 @@ export default function App() {
 														</div>
 														<div className="metadata-field">
 															<span className="metadata-field-label">
+																World
+															</span>
+															<span className="metadata-field-value font-mono">
+																{resolveGrants(selectedScript.meta.grant).world}
+															</span>
+														</div>
+														<div className="metadata-field">
+															<span className="metadata-field-label">
 																Last Updated
 															</span>
 															<span className="metadata-field-value">
@@ -1466,7 +1475,9 @@ export default function App() {
 																Grants
 															</span>
 															<span className="metadata-field-value font-mono">
-																{selectedScript.meta.grant ?? "none"}
+																{normalizeGrants(
+																	selectedScript.meta.grant,
+																).join(", ") || "none"}
 															</span>
 														</div>
 														{selectedScript.meta.include && (
