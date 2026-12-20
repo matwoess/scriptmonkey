@@ -1,5 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import { normalizeGrants } from "../background/grant";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { FeedbackIcon } from "../components/FeedbackIcon";
 import { ScriptIcon } from "../components/ScriptIcon";
@@ -621,12 +622,16 @@ export default function App() {
 									</span>
 								</div>
 							)}
-							{selectedScript.meta.grant && (
+							{normalizeGrants(selectedScript.meta.grant).length > 0 && (
 								<div className="detail-row">
 									<span className="detail-label">Grants</span>
-									<span className="detail-val font-mono">
-										{selectedScript.meta.grant}
-									</span>
+									<div className="detail-val matches-list">
+										{normalizeGrants(selectedScript.meta.grant).map((g) => (
+											<code key={g} className="badge badge-match">
+												{g}
+											</code>
+										))}
+									</div>
 								</div>
 							)}
 							<div className="detail-row">
