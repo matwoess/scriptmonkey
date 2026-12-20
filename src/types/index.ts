@@ -8,7 +8,7 @@ export interface ScriptMeta {
 	include?: string[];
 	exclude?: string[];
 	"run-at"?: string;
-	grant?: string;
+	grant?: string[];
 	updateURL?: string;
 	downloadURL?: string;
 	[key: string]: string | string[] | undefined;
