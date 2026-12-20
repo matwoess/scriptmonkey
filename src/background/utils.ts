@@ -24,12 +24,11 @@ export function parseMetadata(source: string): ScriptMeta {
 			matches.push(value);
 			continue;
 		}
-		if (key === "include" || key === "exclude") {
-			const arrKey = key === "include" ? "include" : "exclude";
-			if (!meta[arrKey]) {
-				meta[arrKey] = [];
+		if (key === "include" || key === "exclude" || key === "grant") {
+			if (!meta[key]) {
+				meta[key] = [];
 			}
-			(meta[arrKey] as string[]).push(value);
+			(meta[key] as string[]).push(value);
 			continue;
 		}
 
