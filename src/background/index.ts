@@ -5,6 +5,7 @@ import type {
 	UpdateInfo,
 } from "../types";
 import { validateScriptFile } from "../utils/validation";
+import { buildInjectedCode, resolveGrants } from "./grant";
 import {
 	compareVersions,
 	getMatchingScripts,
@@ -24,7 +25,11 @@ function setUninstallUrl(): void {
 }
 
 function canUseUserScripts(): boolean {
-	return Boolean(chrome.userScripts?.register);
+	try {
+		return Boolean(chrome.userScripts?.register);
+	} catch {
+		return false;
+	}
 }
 
 async function loadScripts(): Promise<Script[]> {
@@ -87,15 +92,18 @@ function getRegisteredMatches(meta: ScriptMeta): string[] {
 function toRegisteredScript(
 	script: Script,
 ): chrome.userScripts.RegisteredUserScript {
+	const resolved = resolveGrants(script.meta.grant);
+	const extensionVersion = chrome.runtime.getManifest().version;
+
 	return {
 		id: script.id,
 		matches: getRegisteredMatches(script.meta),
-		js: [{ code: script.source }],
+		js: [{ code: buildInjectedCode(script, extensionVersion) }],
 		runAt:
 			script.meta["run-at"] === "document-start"
 				? "document_start"
 				: "document_idle",
-		world: "MAIN",
+		world: resolved.world,
 	};
 }
 
