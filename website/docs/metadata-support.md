@@ -21,8 +21,18 @@ User scripts specify metadata headers inside a `// ==UserScript== ... // ==/User
 | `@include` | Include rule or URL pattern | **Fully supported**. Supports match patterns, wildcards (`*`), regular expressions (`/.../`), and `.tld` aliases. |
 | `@exclude` | Exclude rule or URL pattern | **Fully supported**. Overrides match and include patterns to prevent script execution on matching URLs. |
 | `@run-at` | Timing of script execution | **Supported**. `document-start` maps to `document_start`; all other values default to `document_idle`. |
+| `@grant` | Privileged `GM_*` / `GM.*` API grants | **Supported**. Multiple `@grant` lines are collected. Defaults to `none` if omitted, and `none` takes precedence if combined with other grants. Privileged grants run in a per-script isolated `USER_SCRIPT` world (`worldId`); `none` runs in `MAIN`. |
 | `@updateURL` | URL to fetch version metadata | **Fully supported**. Used by update check runner to inspect remote headers. |
 | `@downloadURL` | URL to download script source | **Fully supported**. Takes precedence over `@updateURL` for downloading updated source code. |
+
+## Supported `GM_*` & `GM.*` APIs
+
+Both legacy (`GM_*`) and Promise-based (`GM.*`) forms are supported when explicitly requested via `@grant`.
+`GM_info`, `GM.info`, and `unsafeWindow` are always available without needing `@grant`.
+
+- **Styles & Logging**: `GM_addStyle` / `GM.addStyle`, `GM_log` / `GM.log`.
+- **Clipboard**: `GM_setClipboard` / `GM.setClipboard`.
+- **Per-Script Storage**: `GM_getValue` / `GM.getValue`, `GM_setValue` / `GM.setValue`, `GM_deleteValue` / `GM.deleteValue`, `GM_listValues` / `GM.listValues`.
 
 ## Parsed & Displayed Keys (No Active Enforcement)
 
@@ -30,7 +40,6 @@ The following keys are parsed into the script's metadata object and rendered in 
 
 | Key | Status / Behavior |
 | :--- | :--- |
-| `@grant` | Displayed in metadata cards, but privilege/GM API grants are **not enforced** (scripts run in standard `MAIN` page world). |
 | `@author` | Parsed into metadata store and displayed in script details cards. |
 | `@license` | Parsed into metadata store and displayed in script details cards. |
 | Custom Keys (`@customKey`) | Any additional `@key value` pair is generic-parsed and displayed in the metadata inspector panel. |
