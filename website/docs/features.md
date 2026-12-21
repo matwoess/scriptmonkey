@@ -8,8 +8,9 @@ This page details the technical features and capabilities supported by **Scriptm
 
 ## Manifest V3 User Script Engine
 
-- **Native Execution**: Leverages Chrome's official `chrome.userScripts` API to register and run user scripts without content script workarounds.
-- **Execution World**: Executes scripts directly inside the web page's `MAIN` JavaScript world, allowing direct access to page DOM objects and window globals.
+- **Native Execution**: Leverages Chrome's official `chrome.userScripts` API (Chrome 133+) to register and run user scripts without content script workarounds.
+- **Execution Worlds & `@grant` Isolation**: Runs `@grant none` scripts in the page's `MAIN` JavaScript world, and runs scripts requesting privileged `GM_*` / `GM.*` APIs in a per-script isolated `USER_SCRIPT` world (`worldId`) with least-privilege messaging.
+- **Greasemonkey / Tampermonkey APIs**: Supports `@grant` enforcement along with `GM_info` / `GM.info`, `unsafeWindow`, `GM_addStyle` / `GM.addStyle`, `GM_log` / `GM.log`, `GM_setClipboard` / `GM.setClipboard`, and per-script storage (`GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues` and `GM.*` Promise equivalents).
 - **Execution Timing**: Supports `@run-at` configurations to run scripts at `document-start` (`document_start`) or `document-idle` (`document_idle`).
 
 ## Dashboard Editor

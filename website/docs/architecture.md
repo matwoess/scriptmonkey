@@ -25,7 +25,8 @@ graph TD
 
     subgraph NativeEngine ["User Script Engine"]
         UserScriptsAPI["chrome.userScripts API"]
-        MainWorld["MAIN Page World<br/>(Script Execution)"]
+        MainWorld["MAIN World<br/>(@grant none)"]
+        UserScriptWorld["Per-Script USER_SCRIPT Worlds<br/>(worldId + privileged GM_* APIs)"]
     end
 
     subgraph FeedbackPipeline ["Feedback Pipeline"]
@@ -38,9 +39,11 @@ graph TD
     Dashboard -->|Reads / Writes Scripts| ChromeStorage
     Popup -->|Triggers Actions| ServiceWorker
     Dashboard -->|Triggers Actions| ServiceWorker
-    ServiceWorker <-->|Syncs Metadata| ChromeStorage
+    ServiceWorker <-->|Syncs Metadata & GM Values| ChromeStorage
     ServiceWorker -->|Registers Scripts| UserScriptsAPI
     UserScriptsAPI -->|Injects & Runs| MainWorld
+    UserScriptsAPI -->|Injects & Runs| UserScriptWorld
+    UserScriptWorld <-->|"onUserScriptMessage (token-auth)"| ServiceWorker
 
     Popup -->|Opens| FeedbackDialog
     Dashboard -->|Opens| FeedbackDialog
@@ -64,8 +67,9 @@ graph TD
 
 ### 3. Execution Engine (`chrome.userScripts`)
 
-- Leverages Chrome's native `chrome.userScripts` API to register and run scripts.
-- Executes user scripts directly in the document's `MAIN` execution world.
+- Leverages Chrome's native `chrome.userScripts` API (Chrome 133+) to register and run scripts.
+- Executes `@grant none` scripts in the document's `MAIN` execution world, and isolates each script with privileged `@grant` directives in its own `USER_SCRIPT` world (`worldId`).
+- Enables `configureWorld({ worldId, messaging: true })` only for scripts whose grants require the background service worker, authorizing `chrome.runtime.onUserScriptMessage` calls with per-script session tokens, URL matching, and `@grant` checks.
 
 ### 4. Feedback Service (`feedback-api/`)
 

@@ -12,4 +12,4 @@ This document outlines upcoming features, enhancements, and roadmap items planne
 - **Permissions & Settings**:
   - Provide granular controls over script permissions (e.g., restricting network requests per script).
 - **Greasemonkey / Tampermonkey `GM_*` APIs**:
-  - Implement `@grant` support to provide standard GreaseMonkey helper functions (e.g. `GM_addStyle`, `GM_xmlhttpRequest`, `GM_setValue`, `GM_getValue`).
+  - Expand `@grant` runtime support with `GM_xmlhttpRequest`, `GM_openInTab`, `GM_notification`, `GM_registerMenuCommand`, and `@resource` (`GM_getResourceText` / `GM_getResourceURL`).
