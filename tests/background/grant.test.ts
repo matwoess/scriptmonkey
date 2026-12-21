@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	buildGmInfo,
-	buildInjectedCode,
 	hasAnyGrant,
+	needsBackgroundMessaging,
 	normalizeGrants,
 	resolveGrants,
+	wrapUserScript,
 } from "../../src/background/grant";
 import { parseMetadata } from "../../src/background/utils";
 import type { Script } from "../../src/types";
@@ -19,6 +20,23 @@ function makeScript(source: string, overrides: Partial<Script> = {}): Script {
 		createdAt: 0,
 		...overrides,
 	};
+}
+
+function runCode(code: string): void {
+	// biome-ignore lint/security/noGlobalEval: executing generated wrapper code in unit test
+	globalThis.eval(code);
+}
+
+function setupMockChrome(
+	sendHandler: (msg: Record<string, unknown>) => Promise<unknown> | unknown,
+) {
+	const sendMessage = vi.fn(async (msg: Record<string, unknown>) =>
+		sendHandler(msg),
+	);
+	vi.stubGlobal("chrome", {
+		runtime: { sendMessage },
+	});
+	return { sendMessage };
 }
 
 describe("normalizeGrants & resolveGrants", () => {
@@ -69,11 +87,27 @@ describe("normalizeGrants & resolveGrants", () => {
 		);
 		expect(hasAnyGrant(["GM_getValue"], "GM_setValue")).toBe(false);
 	});
+
+	it("enables background messaging only for service-worker-backed grants", () => {
+		expect(needsBackgroundMessaging(undefined)).toBe(false);
+		expect(needsBackgroundMessaging(["none", "GM_getValue"])).toBe(false);
+		expect(
+			needsBackgroundMessaging(["GM_addStyle", "GM_log", "GM_setClipboard"]),
+		).toBe(false);
+		expect(needsBackgroundMessaging(["GM_addStyle", "GM_getValue"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM.setValue"])).toBe(true);
+	});
 });
 
-describe("buildGmInfo & buildInjectedCode", () => {
+describe("buildGmInfo & wrapUserScript", () => {
 	beforeEach(() => {
+		document.head.innerHTML = "";
 		document.body.innerHTML = "";
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 	});
 
 	it("populates standard GM_info fields", () => {
@@ -117,14 +151,131 @@ document.body.dataset.sameInfo = String(GM.info === GM_info);
 document.body.dataset.hasUnsafeWindow = String(unsafeWindow === window);
 document.body.dataset.hasSecret = String(localSecret === "scoped");`;
 
-		const code = buildInjectedCode(makeScript(src), "0.13.0");
-		// biome-ignore lint/security/noGlobalEval: executing generated wrapper code in unit test
-		globalThis.eval(code);
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.13.0",
+		});
+		runCode(code);
 
 		expect(document.body.dataset.handler).toBe("Scriptmonkey");
 		expect(document.body.dataset.sameInfo).toBe("true");
 		expect(document.body.dataset.hasUnsafeWindow).toBe("true");
 		expect(document.body.dataset.hasSecret).toBe("true");
 		expect("localSecret" in window).toBe(false);
+	});
+
+	it("only exposes explicitly granted APIs and supports GM_addStyle, GM_log, and GM_setClipboard", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText },
+			configurable: true,
+		});
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const src = `// ==UserScript==
+// @name  Local APIs
+// @match https://example.com/*
+// @grant GM_addStyle
+// @grant GM_log
+// @grant GM.setClipboard
+// ==/UserScript==
+GM_addStyle("body { color: green; }");
+GM_log("hello-gm");
+document.body.dataset.hasAddStyle = String(typeof GM_addStyle === "function");
+document.body.dataset.hasGmAddStyle = String(typeof GM.addStyle === "function");
+document.body.dataset.hasGetValue = String(typeof GM_getValue === "function");
+document.body.dataset.hasLegacyClip = String(typeof GM_setClipboard === "function");
+window.__clipDone = GM.setClipboard("copied-value");`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.13.0",
+		});
+		runCode(code);
+		await (window as unknown as { __clipDone: Promise<void> }).__clipDone;
+
+		expect(document.head.querySelector("style")?.textContent).toBe(
+			"body { color: green; }",
+		);
+		expect(logSpy).toHaveBeenCalledWith("hello-gm");
+		expect(writeText).toHaveBeenCalledWith("copied-value");
+		expect(document.body.dataset.hasAddStyle).toBe("true");
+		expect(document.body.dataset.hasGmAddStyle).toBe("false");
+		expect(document.body.dataset.hasGetValue).toBe("false");
+		expect(document.body.dataset.hasLegacyClip).toBe("false");
+	});
+
+	it("supports sync GM_* and async GM.* storage APIs", async () => {
+		const store: Record<string, unknown> = { seed: 41 };
+		const { sendMessage } = setupMockChrome((msg) => {
+			if (msg.type === "gm_getValue") {
+				const k = String(msg.key);
+				return { found: k in store, value: store[k] };
+			}
+			if (msg.type === "gm_setValue") {
+				store[String(msg.key)] = msg.value;
+				return { ok: true };
+			}
+			if (msg.type === "gm_deleteValue") {
+				delete store[String(msg.key)];
+				return { ok: true };
+			}
+			if (msg.type === "gm_listValues") {
+				return { keys: Object.keys(store) };
+			}
+			return null;
+		});
+
+		const src = `// ==UserScript==
+// @name  Storage Test
+// @match https://example.com/*
+// @grant GM_getValue
+// @grant GM_setValue
+// @grant GM_deleteValue
+// @grant GM_listValues
+// @grant GM.getValue
+// @grant GM.setValue
+// @grant GM.deleteValue
+// @grant GM.listValues
+// ==/UserScript==
+const initial = GM_getValue("seed", 0);
+const fallback = GM_getValue("missing", "def");
+GM_setValue("seed", initial + 1);
+GM_setValue("temp", "x");
+const keysBefore = GM_listValues().join(",");
+GM_deleteValue("temp");
+const keysAfter = GM_listValues().join(",");
+document.body.dataset.sync = [initial, fallback, GM_getValue("seed"), keysBefore, keysAfter].join("|");
+
+window.__asyncDone = (async () => {
+  await GM.setValue("asyncKey", { ok: true });
+  const fetched = await GM.getValue("asyncKey");
+  const keys = await GM.listValues();
+  await GM.deleteValue("asyncKey");
+  const afterDel = await GM.getValue("asyncKey", "gone");
+  return { fetched, keys, afterDel };
+})();`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.13.0",
+			token: "tok-storage",
+			initialValues: { seed: 41 },
+		});
+		runCode(code);
+
+		expect(document.body.dataset.sync).toBe("41|def|42|seed,temp|seed");
+		const asyncResult = await (
+			window as unknown as { __asyncDone: Promise<Record<string, unknown>> }
+		).__asyncDone;
+		expect(asyncResult.fetched).toEqual({ ok: true });
+		expect(asyncResult.keys).toEqual(["seed", "asyncKey"]);
+		expect(asyncResult.afterDel).toBe("gone");
+		expect(sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				__scriptmonkey: true,
+				token: "tok-storage",
+				type: "gm_setValue",
+				key: "seed",
+				value: 42,
+			}),
+		);
 	});
 });

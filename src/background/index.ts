@@ -4,8 +4,25 @@ import type {
 	ScriptMeta,
 	UpdateInfo,
 } from "../types";
+import { scriptMatchesUrl } from "../utils/matching";
 import { validateScriptFile } from "../utils/validation";
-import { buildInjectedCode, resolveGrants } from "./grant";
+import {
+	hasAnyGrant,
+	needsBackgroundMessaging,
+	resolveGrants,
+	wrapUserScript,
+} from "./grant";
+import {
+	enqueueValueWrite,
+	ensureScriptToken,
+	ensureScriptTokens,
+	getScriptToken,
+	loadScripts,
+	loadScriptValues,
+	removeScriptValues,
+	saveScripts,
+	saveScriptValues,
+} from "./storage";
 import {
 	compareVersions,
 	getMatchingScripts,
@@ -14,7 +31,6 @@ import {
 	resolveScriptIcon,
 } from "./utils";
 
-const STORAGE_KEY = "scriptmonkey_scripts";
 const UNINSTALL_URL_BASE = "https://matwoess.github.io/scriptmonkey/uninstall";
 
 function setUninstallUrl(): void {
@@ -30,16 +46,6 @@ function canUseUserScripts(): boolean {
 	} catch {
 		return false;
 	}
-}
-
-async function loadScripts(): Promise<Script[]> {
-	const { [STORAGE_KEY]: scripts } =
-		await chrome.storage.local.get(STORAGE_KEY);
-	return (scripts as Script[] | undefined) ?? [];
-}
-
-async function saveScripts(scripts: Script[]): Promise<void> {
-	await chrome.storage.local.set({ [STORAGE_KEY]: scripts });
 }
 
 async function fetchScriptUpdate(script: Script): Promise<{
@@ -89,22 +95,88 @@ function getRegisteredMatches(meta: ScriptMeta): string[] {
 	return Array.from(new Set(matches));
 }
 
-function toRegisteredScript(
+async function toRegisteredScript(
 	script: Script,
-): chrome.userScripts.RegisteredUserScript {
+	token?: string,
+): Promise<chrome.userScripts.RegisteredUserScript> {
 	const resolved = resolveGrants(script.meta.grant);
 	const extensionVersion = chrome.runtime.getManifest().version;
 
-	return {
+	let initialValues: Record<string, unknown> | undefined;
+	if (
+		resolved.world === "USER_SCRIPT" &&
+		hasAnyGrant(
+			script.meta.grant,
+			"GM_getValue",
+			"GM.getValue",
+			"GM_setValue",
+			"GM.setValue",
+			"GM_deleteValue",
+			"GM.deleteValue",
+			"GM_listValues",
+			"GM.listValues",
+		)
+	) {
+		initialValues = await loadScriptValues(script.id);
+	}
+
+	const entry: chrome.userScripts.RegisteredUserScript = {
 		id: script.id,
 		matches: getRegisteredMatches(script.meta),
-		js: [{ code: buildInjectedCode(script, extensionVersion) }],
+		js: [
+			{
+				code: wrapUserScript(script, {
+					extensionVersion,
+					token,
+					initialValues,
+				}),
+			},
+		],
 		runAt:
 			script.meta["run-at"] === "document-start"
 				? "document_start"
 				: "document_idle",
 		world: resolved.world,
 	};
+
+	if (resolved.world === "USER_SCRIPT") {
+		entry.worldId = script.id;
+	}
+
+	return entry;
+}
+
+async function resetUnusedWorldConfigurations(
+	activeWorldIds: Set<string>,
+): Promise<void> {
+	if (
+		typeof chrome.userScripts.getWorldConfigurations !== "function" ||
+		typeof chrome.userScripts.resetWorldConfiguration !== "function"
+	) {
+		return;
+	}
+	const configs = await chrome.userScripts.getWorldConfigurations();
+	for (const cfg of configs) {
+		if (!cfg.worldId || !activeWorldIds.has(cfg.worldId)) {
+			await chrome.userScripts
+				.resetWorldConfiguration(cfg.worldId)
+				.catch(() => {});
+		}
+	}
+}
+
+async function refreshRegisteredScript(script: Script): Promise<void> {
+	if (!canUseUserScripts() || !script.enabled) {
+		return;
+	}
+	const token = await ensureScriptToken(script.id);
+	const entry = await toRegisteredScript(script, token);
+	const existing = await chrome.userScripts.getScripts({ ids: [script.id] });
+	if (existing.length > 0) {
+		await chrome.userScripts.update([entry]);
+	} else {
+		await chrome.userScripts.register([entry]);
+	}
 }
 
 async function updateBadgeForTab(tabId: number, url?: string): Promise<void> {
@@ -170,13 +242,148 @@ async function syncRegisteredScripts(): Promise<void> {
 	await chrome.userScripts.unregister();
 
 	const scripts = await loadScripts();
+	const tokens = await ensureScriptTokens(scripts);
 	const enabled = scripts.filter((script) => script.enabled);
+	const messagingWorldIds = new Set<string>();
+
+	for (const script of enabled) {
+		if (needsBackgroundMessaging(script.meta.grant)) {
+			messagingWorldIds.add(script.id);
+			if (typeof chrome.userScripts.configureWorld === "function") {
+				await chrome.userScripts.configureWorld({
+					worldId: script.id,
+					messaging: true,
+				});
+			}
+		}
+	}
+
+	await resetUnusedWorldConfigurations(messagingWorldIds);
 
 	if (enabled.length) {
-		await chrome.userScripts.register(enabled.map(toRegisteredScript));
+		const registered = await Promise.all(
+			enabled.map((script) => toRegisteredScript(script, tokens[script.id])),
+		);
+		await chrome.userScripts.register(registered);
 	}
 
 	updateAllBadges().catch(() => {});
+}
+
+interface UserScriptGmMessage {
+	__scriptmonkey?: boolean;
+	scriptId?: string;
+	token?: string;
+	type?: string;
+	key?: string;
+	value?: unknown;
+}
+
+async function authorizeUserScript(
+	scriptId: string | undefined,
+	token: string | undefined,
+	senderUrl?: string,
+): Promise<Script | null> {
+	if (!scriptId || !token) {
+		return null;
+	}
+	const expectedToken = await getScriptToken(scriptId);
+	if (!expectedToken || expectedToken !== token) {
+		return null;
+	}
+	const scripts = await loadScripts();
+	const script = scripts.find((item) => item.id === scriptId);
+	if (!script?.enabled) {
+		return null;
+	}
+	if (senderUrl && !scriptMatchesUrl(script.meta, senderUrl)) {
+		return null;
+	}
+	return script;
+}
+
+async function handleUserScriptMessage(
+	message: UserScriptGmMessage,
+	sender: chrome.runtime.MessageSender,
+): Promise<unknown> {
+	if (!message?.__scriptmonkey) {
+		return null;
+	}
+
+	const script = await authorizeUserScript(
+		message.scriptId,
+		message.token,
+		sender.url,
+	);
+	if (!script) {
+		return { error: "Unauthorized user script request." };
+	}
+
+	switch (message.type) {
+		case "gm_getValue": {
+			if (!hasAnyGrant(script.meta.grant, "GM_getValue", "GM.getValue")) {
+				return { error: "GM_getValue not granted." };
+			}
+			const key = String(message.key ?? "");
+			const values = await loadScriptValues(script.id);
+			const found = Object.hasOwn(values, key);
+			return { found, value: found ? values[key] : undefined };
+		}
+
+		case "gm_setValue": {
+			if (!hasAnyGrant(script.meta.grant, "GM_setValue", "GM.setValue")) {
+				return { error: "GM_setValue not granted." };
+			}
+			const key = String(message.key ?? "");
+			await enqueueValueWrite(script.id, async () => {
+				const values = await loadScriptValues(script.id);
+				values[key] = message.value;
+				await saveScriptValues(script.id, values);
+				await refreshRegisteredScript(script);
+			});
+			return { ok: true };
+		}
+
+		case "gm_deleteValue": {
+			if (!hasAnyGrant(script.meta.grant, "GM_deleteValue", "GM.deleteValue")) {
+				return { error: "GM_deleteValue not granted." };
+			}
+			const key = String(message.key ?? "");
+			await enqueueValueWrite(script.id, async () => {
+				const values = await loadScriptValues(script.id);
+				delete values[key];
+				await saveScriptValues(script.id, values);
+				await refreshRegisteredScript(script);
+			});
+			return { ok: true };
+		}
+
+		case "gm_listValues": {
+			if (!hasAnyGrant(script.meta.grant, "GM_listValues", "GM.listValues")) {
+				return { error: "GM_listValues not granted." };
+			}
+			const values = await loadScriptValues(script.id);
+			return { keys: Object.keys(values) };
+		}
+
+		default:
+			return null;
+	}
+}
+
+if (chrome.runtime.onUserScriptMessage) {
+	chrome.runtime.onUserScriptMessage.addListener(
+		(message: UserScriptGmMessage, sender, sendResponse) => {
+			handleUserScriptMessage(message, sender)
+				.then(sendResponse)
+				.catch((error: unknown) => {
+					sendResponse({
+						error: error instanceof Error ? error.message : String(error),
+					});
+				});
+			return true;
+		},
+	);
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -382,6 +589,15 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 				(script) => script.id !== message.id,
 			);
 			await saveScripts(scripts);
+			await removeScriptValues(message.id);
+			if (
+				canUseUserScripts() &&
+				typeof chrome.userScripts.resetWorldConfiguration === "function"
+			) {
+				await chrome.userScripts
+					.resetWorldConfiguration(message.id)
+					.catch(() => {});
+			}
 			await syncRegisteredScripts();
 			return scripts;
 		}
