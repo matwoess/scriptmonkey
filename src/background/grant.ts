@@ -1,12 +1,40 @@
 import type { Script, ScriptMeta } from "../types";
 import { USER_SCRIPT_BLOCK_REGEX } from "../utils/validation";
+import { createGmRuntime, type GmRuntimeConfig } from "./grant-runtime";
 
 const ALWAYS_AVAILABLE_GRANTS = new Set(["GM_info", "GM.info", "unsafeWindow"]);
+
+const BACKGROUND_MESSAGING_GRANTS = new Set([
+	"GM_getValue",
+	"GM.getValue",
+	"GM_setValue",
+	"GM.setValue",
+	"GM_deleteValue",
+	"GM.deleteValue",
+	"GM_listValues",
+	"GM.listValues",
+]);
+
+const LEGACY_GM_PARAMS = [
+	"GM_addStyle",
+	"GM_log",
+	"GM_setClipboard",
+	"GM_getValue",
+	"GM_setValue",
+	"GM_deleteValue",
+	"GM_listValues",
+] as const;
 
 export interface ResolvedGrants {
 	isNone: boolean;
 	grants: Set<string>;
 	world: "MAIN" | "USER_SCRIPT";
+}
+
+export interface WrapUserScriptOptions {
+	extensionVersion: string;
+	token?: string;
+	initialValues?: Record<string, unknown>;
 }
 
 /** Normalizes legacy string or array @grant metadata into a clean string array. */
@@ -54,6 +82,17 @@ export function hasAnyGrant(
 	return names.some((name) => resolved.grants.has(name));
 }
 
+/** Returns true if any resolved grant requires messaging with the background service worker. */
+export function needsBackgroundMessaging(raw?: string | string[]): boolean {
+	const resolved = resolveGrants(raw);
+	if (resolved.isNone) {
+		return false;
+	}
+	return Array.from(resolved.grants).some((grant) =>
+		BACKGROUND_MESSAGING_GRANTS.has(grant),
+	);
+}
+
 /** Extracts the raw ==UserScript== metadata block string from script source. */
 export function extractMetaBlock(source: string): string {
 	const match = source.match(USER_SCRIPT_BLOCK_REGEX);
@@ -94,18 +133,49 @@ function safeJson(value: unknown): string {
 		.replace(/\u2029/g, "\\u2029");
 }
 
-/** Wraps user script source with an isolated closure exposing GM_info, GM.info, and unsafeWindow. */
-export function buildInjectedCode(
+/**
+ * Wraps user script source with an isolated closure exposing only the
+ * @grant-permitted GM_* / GM.* APIs plus always-available GM_info / unsafeWindow.
+ */
+export function wrapUserScript(
 	script: Script,
-	extensionVersion: string,
+	options: WrapUserScriptOptions,
 ): string {
-	const gmInfo = buildGmInfo(script, extensionVersion);
+	const resolved = resolveGrants(script.meta.grant);
+	const gmInfo = buildGmInfo(script, options.extensionVersion);
 
-	return `(function() {
+	if (resolved.isNone || resolved.world === "MAIN") {
+		return `(function() {
 var __GM_info = ${safeJson(gmInfo)};
 var __GM = { info: __GM_info };
 (function(GM, GM_info, unsafeWindow) {
 ${script.source}
 }).call(window, __GM, __GM_info, window);
+})();`;
+	}
+
+	const config: GmRuntimeConfig = {
+		scriptId: script.id,
+		token: options.token ?? "",
+		gmInfo,
+		grants: Array.from(resolved.grants),
+		initialValues: options.initialValues,
+	};
+
+	const params = ["GM", "GM_info", "unsafeWindow", ...LEGACY_GM_PARAMS].join(
+		", ",
+	);
+	const args = [
+		"__rt.GM",
+		"__rt.GM_info",
+		"window",
+		...LEGACY_GM_PARAMS.map((name) => `__rt.${name}`),
+	].join(", ");
+
+	return `(function() {
+var __rt = (${createGmRuntime.toString()})(${safeJson(config)});
+(function(${params}) {
+${script.source}
+}).call(window, ${args});
 })();`;
 }

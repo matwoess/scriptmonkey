@@ -1,5 +1,6 @@
 {
 	"manifest_version": 3,
+	"minimum_chrome_version": "133",
 	"name": "Scriptmonkey (beta)",
 	"version": "0.13.0",
 	"description": "A lightweight Manifest V3 user script manager to customize any website.",
