@@ -21,7 +21,7 @@ import {
 	refreshRegisteredUserScript,
 	syncRegisteredUserScripts as registerAllUserScripts,
 	resetUserScriptWorld,
-} from "./user-scripts";
+} from "./user-script";
 import {
 	compareVersions,
 	getMatchingScripts,
