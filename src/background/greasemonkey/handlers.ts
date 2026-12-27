@@ -15,18 +15,29 @@ import {
 	handleGmXmlHttpRequest,
 } from "./xhr";
 
-export interface UserScriptGmMessage extends GmXhrRequestMessage {
+interface UserScriptGmEnvelope {
 	__scriptmonkey?: boolean;
 	scriptId?: string;
 	token?: string;
-	type?: string;
-	key?: string;
-	value?: unknown;
-	active?: boolean;
-	insert?: boolean;
-	setParent?: boolean;
-	tabId?: number;
 }
+
+export type UserScriptGmMessage = UserScriptGmEnvelope &
+	(
+		| { type: "gm_getValue"; key?: string }
+		| { type: "gm_setValue"; key?: string; value?: unknown }
+		| { type: "gm_deleteValue"; key?: string }
+		| { type: "gm_listValues" }
+		| ({ type: "gm_xmlhttpRequest" } & GmXhrRequestMessage)
+		| { type: "gm_xmlhttpRequest_abort"; requestId?: string }
+		| {
+				type: "gm_openInTab";
+				url?: string;
+				active?: boolean;
+				insert?: boolean;
+				setParent?: boolean;
+		  }
+		| { type: "gm_closeTab"; tabId?: number }
+	);
 
 async function authorizeUserScript(
 	scriptId: string | undefined,
