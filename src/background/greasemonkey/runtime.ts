@@ -6,6 +6,42 @@ export interface GmRuntimeConfig {
 	initialValues?: Record<string, unknown>;
 }
 
+export interface GmXhrResponse {
+	readyState: number;
+	status: number;
+	statusText: string;
+	responseHeaders: string;
+	responseText: string;
+	response: unknown;
+	finalUrl: string;
+	context?: unknown;
+}
+
+export interface GmXhrDetails {
+	method?: string;
+	url: string;
+	headers?: Record<string, string>;
+	data?: unknown;
+	timeout?: number;
+	responseType?: "" | "text" | "json" | "arraybuffer" | "blob" | "document";
+	overrideMimeType?: string;
+	anonymous?: boolean;
+	context?: unknown;
+	onload?: (response: GmXhrResponse) => void;
+	onerror?: (response: GmXhrResponse) => void;
+	ontimeout?: (response: GmXhrResponse) => void;
+	onabort?: (response: GmXhrResponse) => void;
+	onreadystatechange?: (response: GmXhrResponse) => void;
+	onloadstart?: (response: GmXhrResponse) => void;
+	onloadend?: (response: GmXhrResponse) => void;
+}
+
+export interface GmXhrControl {
+	abort: () => void;
+}
+
+export type GmXhrPromise = Promise<GmXhrResponse> & GmXhrControl;
+
 export interface GmRuntimeScope {
 	GM: Record<string, unknown>;
 	GM_info: Record<string, unknown>;
@@ -20,6 +56,7 @@ export interface GmRuntimeScope {
 	GM_setValue?: (key: string, value: unknown) => void;
 	GM_deleteValue?: (key: string) => void;
 	GM_listValues?: () => string[];
+	GM_xmlhttpRequest?: (details: GmXhrDetails) => GmXhrControl;
 }
 
 /**
@@ -52,6 +89,15 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 				payload,
 			),
 		);
+
+	const base64ToBytes = (base64: string): Uint8Array => {
+		const binary = atob(base64 || "");
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i += 1) {
+			bytes[i] = binary.charCodeAt(i);
+		}
+		return bytes;
+	};
 
 	const addStyle = (css: string): HTMLStyleElement => {
 		const style = document.createElement("style");
@@ -173,6 +219,161 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		return Array.isArray(res?.keys) ? res.keys : Object.keys(values);
 	};
 
+	const xmlHttpRequest = (
+		details: GmXhrDetails,
+		asPromise: boolean,
+	): GmXhrControl | GmXhrPromise => {
+		if (!details?.url) {
+			throw new TypeError("GM_xmlhttpRequest requires details.url");
+		}
+		const resolvedUrl = new URL(details.url, location.href).href;
+		const requestId =
+			Math.random().toString(36).slice(2) + Date.now().toString(36);
+		let aborted = false;
+		const responseType = (details.responseType ?? "").toLowerCase();
+
+		const makeResp = (
+			overrides: Partial<GmXhrResponse> = {},
+		): GmXhrResponse => ({
+			readyState: 4,
+			status: 0,
+			statusText: "",
+			responseHeaders: "",
+			responseText: "",
+			response: null,
+			finalUrl: resolvedUrl,
+			context: details.context,
+			...overrides,
+		});
+
+		const abort = (): void => {
+			if (aborted) return;
+			aborted = true;
+			send({ type: "gm_xmlhttpRequest_abort", requestId }).catch(() => {});
+			const resp = makeResp({ statusText: "aborted" });
+			if (typeof details.onabort === "function") details.onabort(resp);
+			if (typeof details.onloadend === "function") details.onloadend(resp);
+		};
+
+		if (typeof details.onloadstart === "function") {
+			details.onloadstart(makeResp({ readyState: 1 }));
+		}
+
+		const promise = send({
+			type: "gm_xmlhttpRequest",
+			requestId,
+			method: (details.method ?? "GET").toUpperCase(),
+			url: resolvedUrl,
+			headers: details.headers ?? {},
+			data:
+				details.data !== undefined && details.data !== null
+					? String(details.data)
+					: undefined,
+			timeout:
+				typeof details.timeout === "number" ? details.timeout : undefined,
+			anonymous: Boolean(details.anonymous),
+			binary: responseType === "arraybuffer" || responseType === "blob",
+		}).then(
+			(raw) => {
+				if (aborted) {
+					return makeResp({ statusText: "aborted" });
+				}
+				const res = raw as
+					| {
+							timedOut?: boolean;
+							error?: string;
+							status?: number;
+							statusText?: string;
+							responseHeaders?: string;
+							finalUrl?: string;
+							mimeType?: string;
+							bodyText?: string;
+							bodyBase64?: string;
+					  }
+					| undefined;
+
+				if (!res || res.timedOut) {
+					const tResp = makeResp({ statusText: "timeout" });
+					if (typeof details.ontimeout === "function") details.ontimeout(tResp);
+					if (typeof details.onloadend === "function") details.onloadend(tResp);
+					if (asPromise) throw tResp;
+					return tResp;
+				}
+				if (res.error) {
+					const eResp = makeResp({ statusText: String(res.error) });
+					if (typeof details.onerror === "function") details.onerror(eResp);
+					if (typeof details.onloadend === "function") details.onloadend(eResp);
+					if (asPromise) throw eResp;
+					return eResp;
+				}
+
+				const bodyText = res.bodyText ?? "";
+				let parsedResponse: unknown = bodyText;
+				const mime =
+					details.overrideMimeType ||
+					res.mimeType ||
+					"application/octet-stream";
+
+				if (responseType === "json") {
+					try {
+						parsedResponse = JSON.parse(bodyText);
+					} catch {
+						parsedResponse = null;
+					}
+				} else if (responseType === "arraybuffer") {
+					parsedResponse = base64ToBytes(res.bodyBase64 ?? "").buffer;
+				} else if (responseType === "blob") {
+					const bytes = base64ToBytes(res.bodyBase64 ?? "");
+					const copy = new Uint8Array(bytes.byteLength);
+					copy.set(bytes);
+					parsedResponse = new Blob([copy], { type: mime });
+				} else if (responseType === "document") {
+					const docType = (mime.split(";")[0] || "text/html").trim();
+					parsedResponse = new DOMParser().parseFromString(
+						bodyText,
+						(docType === "application/octet-stream"
+							? "text/html"
+							: docType) as DOMParserSupportedType,
+					);
+				}
+
+				const okResp = makeResp({
+					status: res.status ?? 0,
+					statusText: res.statusText ?? "",
+					responseHeaders: res.responseHeaders ?? "",
+					responseText: bodyText,
+					response: parsedResponse,
+					finalUrl: res.finalUrl || resolvedUrl,
+				});
+
+				if (typeof details.onreadystatechange === "function") {
+					details.onreadystatechange(okResp);
+				}
+				if (typeof details.onload === "function") details.onload(okResp);
+				if (typeof details.onloadend === "function") details.onloadend(okResp);
+				return okResp;
+			},
+			(err: unknown) => {
+				if (aborted) {
+					return makeResp({ statusText: "aborted" });
+				}
+				const message =
+					err instanceof Error ? err.message : String(err ?? "Request failed");
+				const eResp = makeResp({ statusText: message });
+				if (typeof details.onerror === "function") details.onerror(eResp);
+				if (typeof details.onloadend === "function") details.onloadend(eResp);
+				if (asPromise) throw eResp;
+				return eResp;
+			},
+		) as GmXhrPromise;
+
+		if (asPromise) {
+			promise.abort = abort;
+			return promise;
+		}
+		return { abort };
+	};
+
 	if (granted.has("GM.addStyle")) {
 		gm.addStyle = (css: string) => Promise.resolve(addStyle(css));
 	}
@@ -198,6 +399,14 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 	if (granted.has("GM.listValues")) {
 		gm.listValues = listValuesAsync;
 	}
+	if (granted.has("GM.xmlHttpRequest")) {
+		gm.xmlHttpRequest = (details: GmXhrDetails) =>
+			xmlHttpRequest(details, true);
+	}
+	if (granted.has("GM.xmlhttpRequest")) {
+		gm.xmlhttpRequest = (details: GmXhrDetails) =>
+			xmlHttpRequest(details, true);
+	}
 
 	return {
 		GM: gm,
@@ -213,5 +422,8 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		GM_setValue: granted.has("GM_setValue") ? setValueSync : undefined,
 		GM_deleteValue: granted.has("GM_deleteValue") ? deleteValueSync : undefined,
 		GM_listValues: granted.has("GM_listValues") ? listValuesSync : undefined,
+		GM_xmlhttpRequest: granted.has("GM_xmlhttpRequest")
+			? (details) => xmlHttpRequest(details, false)
+			: undefined,
 	};
 }
