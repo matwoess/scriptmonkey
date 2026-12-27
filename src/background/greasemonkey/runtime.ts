@@ -42,6 +42,19 @@ export interface GmXhrControl {
 
 export type GmXhrPromise = Promise<GmXhrResponse> & GmXhrControl;
 
+export interface GmOpenInTabOptions {
+	active?: boolean;
+	loadInBackground?: boolean;
+	insert?: boolean;
+	setParent?: boolean;
+}
+
+export interface GmTabHandle {
+	closed: boolean;
+	onclose: (() => void) | null;
+	close: () => void;
+}
+
 export interface GmRuntimeScope {
 	GM: Record<string, unknown>;
 	GM_info: Record<string, unknown>;
@@ -57,6 +70,10 @@ export interface GmRuntimeScope {
 	GM_deleteValue?: (key: string) => void;
 	GM_listValues?: () => string[];
 	GM_xmlhttpRequest?: (details: GmXhrDetails) => GmXhrControl;
+	GM_openInTab?: (
+		url: string,
+		options?: boolean | GmOpenInTabOptions,
+	) => GmTabHandle;
 }
 
 /**
@@ -374,6 +391,63 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		return { abort };
 	};
 
+	const openInTab = (
+		url: string,
+		options?: boolean | GmOpenInTabOptions,
+	): { handle: GmTabHandle; promise: Promise<GmTabHandle> } => {
+		const resolvedUrl = new URL(String(url), location.href).href;
+		let active = true;
+		let insert = false;
+		let setParent = false;
+
+		if (typeof options === "boolean") {
+			active = !options;
+		} else if (options && typeof options === "object") {
+			if (typeof options.active === "boolean") {
+				active = options.active;
+			} else if (typeof options.loadInBackground === "boolean") {
+				active = !options.loadInBackground;
+			}
+			insert = Boolean(options.insert);
+			setParent = Boolean(options.setParent);
+		}
+
+		let tabId: number | null = null;
+		const handle: GmTabHandle = {
+			closed: false,
+			onclose: null,
+			close: () => {
+				if (handle.closed) return;
+				handle.closed = true;
+				if (tabId !== null) {
+					send({ type: "gm_closeTab", tabId }).catch(() => {});
+				}
+				if (typeof handle.onclose === "function") {
+					handle.onclose();
+				}
+			},
+		};
+
+		const promise = send({
+			type: "gm_openInTab",
+			url: resolvedUrl,
+			active,
+			insert,
+			setParent,
+		}).then((raw) => {
+			const res = raw as { tabId?: number } | undefined;
+			if (res && typeof res.tabId === "number") {
+				tabId = res.tabId;
+				if (handle.closed) {
+					send({ type: "gm_closeTab", tabId }).catch(() => {});
+				}
+			}
+			return handle;
+		});
+
+		return { handle, promise };
+	};
+
 	if (granted.has("GM.addStyle")) {
 		gm.addStyle = (css: string) => Promise.resolve(addStyle(css));
 	}
@@ -407,6 +481,10 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		gm.xmlhttpRequest = (details: GmXhrDetails) =>
 			xmlHttpRequest(details, true);
 	}
+	if (granted.has("GM.openInTab")) {
+		gm.openInTab = (url: string, options?: boolean | GmOpenInTabOptions) =>
+			openInTab(url, options).promise;
+	}
 
 	return {
 		GM: gm,
@@ -424,6 +502,9 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		GM_listValues: granted.has("GM_listValues") ? listValuesSync : undefined,
 		GM_xmlhttpRequest: granted.has("GM_xmlhttpRequest")
 			? (details) => xmlHttpRequest(details, false)
+			: undefined,
+		GM_openInTab: granted.has("GM_openInTab")
+			? (url, options) => openInTab(url, options).handle
 			: undefined,
 	};
 }

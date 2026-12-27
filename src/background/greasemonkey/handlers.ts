@@ -22,6 +22,10 @@ export interface UserScriptGmMessage extends GmXhrRequestMessage {
 	type?: string;
 	key?: string;
 	value?: unknown;
+	active?: boolean;
+	insert?: boolean;
+	setParent?: boolean;
+	tabId?: number;
 }
 
 async function authorizeUserScript(
@@ -127,6 +131,42 @@ async function handleUserScriptMessage(
 
 		case "gm_xmlhttpRequest_abort": {
 			abortGmXmlHttpRequest(script.id, message.requestId);
+			return { ok: true };
+		}
+
+		case "gm_openInTab": {
+			if (!hasAnyGrant(script.meta.grant, "GM_openInTab", "GM.openInTab")) {
+				return { error: "GM_openInTab not granted." };
+			}
+			const url = message.url;
+			if (!url) {
+				return { error: "Missing URL." };
+			}
+			const createProps: chrome.tabs.CreateProperties = {
+				url,
+				active: message.active !== false,
+			};
+			if (
+				message.insert &&
+				sender.tab &&
+				typeof sender.tab.index === "number"
+			) {
+				createProps.index = sender.tab.index + 1;
+			}
+			if (message.setParent && sender.tab?.id !== undefined) {
+				createProps.openerTabId = sender.tab.id;
+			}
+			const tab = await chrome.tabs.create(createProps);
+			return { ok: true, tabId: tab.id };
+		}
+
+		case "gm_closeTab": {
+			if (!hasAnyGrant(script.meta.grant, "GM_openInTab", "GM.openInTab")) {
+				return { error: "GM_openInTab not granted." };
+			}
+			if (typeof message.tabId === "number") {
+				await chrome.tabs.remove(message.tabId).catch(() => {});
+			}
 			return { ok: true };
 		}
 
