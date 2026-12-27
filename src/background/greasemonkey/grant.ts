@@ -16,6 +16,8 @@ const BACKGROUND_MESSAGING_GRANTS = new Set([
 	"GM_xmlhttpRequest",
 	"GM.xmlHttpRequest",
 	"GM.xmlhttpRequest",
+	"GM_openInTab",
+	"GM.openInTab",
 ]);
 
 const LEGACY_GM_PARAMS = [
@@ -27,6 +29,7 @@ const LEGACY_GM_PARAMS = [
 	"GM_deleteValue",
 	"GM_listValues",
 	"GM_xmlhttpRequest",
+	"GM_openInTab",
 ] as const;
 
 export interface ResolvedGrants {

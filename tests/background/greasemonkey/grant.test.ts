@@ -98,6 +98,8 @@ describe("normalizeGrants & resolveGrants", () => {
 		expect(needsBackgroundMessaging(["GM.setValue"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM_xmlhttpRequest"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM.xmlHttpRequest"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM_openInTab"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM.openInTab"])).toBe(true);
 	});
 });
 
@@ -386,6 +388,69 @@ window.__xhrResult = (async () => {
 		expect(result.hasGetValue).toBe(false);
 		expect(sendMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "gm_xmlhttpRequest_abort" }),
+		);
+	});
+
+	it("supports GM_openInTab and GM.openInTab with options and close handle", async () => {
+		const { sendMessage } = setupMockChrome((msg) => {
+			if (msg.type === "gm_openInTab") {
+				return { ok: true, tabId: 42 };
+			}
+			return { ok: true };
+		});
+
+		const src = `// ==UserScript==
+// @name  Tab Test
+// @match https://example.com/*
+// @grant GM_openInTab
+// @grant GM.openInTab
+// ==/UserScript==
+window.__tabResult = (async () => {
+  const bgHandle = GM_openInTab("https://example.com/bg", true);
+  const tab = await GM.openInTab("https://example.com/docs", { active: false, insert: true });
+  let closedNotified = false;
+  tab.onclose = () => { closedNotified = true; };
+  tab.close();
+  return {
+    bgClosed: bgHandle.closed,
+    tabClosed: tab.closed,
+    closedNotified,
+    hasXhr: typeof GM_xmlhttpRequest === "function",
+  };
+})();`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.14.0",
+			token: "tok-tab",
+		});
+		runCode(code);
+
+		const result = await (
+			window as unknown as { __tabResult: Promise<Record<string, unknown>> }
+		).__tabResult;
+		expect(result).toEqual({
+			bgClosed: false,
+			tabClosed: true,
+			closedNotified: true,
+			hasXhr: false,
+		});
+		expect(sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "gm_openInTab",
+				url: "https://example.com/bg",
+				active: false,
+			}),
+		);
+		expect(sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "gm_openInTab",
+				url: "https://example.com/docs",
+				active: false,
+				insert: true,
+			}),
+		);
+		expect(sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "gm_closeTab", tabId: 42 }),
 		);
 	});
 });
