@@ -9,8 +9,13 @@ import {
 } from "../storage";
 import { refreshRegisteredUserScript } from "../user-script";
 import { hasAnyGrant } from "./grant";
+import {
+	abortGmXmlHttpRequest,
+	type GmXhrRequestMessage,
+	handleGmXmlHttpRequest,
+} from "./xhr";
 
-export interface UserScriptGmMessage {
+export interface UserScriptGmMessage extends GmXhrRequestMessage {
 	__scriptmonkey?: boolean;
 	scriptId?: string;
 	token?: string;
@@ -104,6 +109,25 @@ async function handleUserScriptMessage(
 			}
 			const values = await loadScriptValues(script.id);
 			return { keys: Object.keys(values) };
+		}
+
+		case "gm_xmlhttpRequest": {
+			if (
+				!hasAnyGrant(
+					script.meta.grant,
+					"GM_xmlhttpRequest",
+					"GM.xmlHttpRequest",
+					"GM.xmlhttpRequest",
+				)
+			) {
+				return { error: "GM_xmlhttpRequest not granted." };
+			}
+			return await handleGmXmlHttpRequest(script, message);
+		}
+
+		case "gm_xmlhttpRequest_abort": {
+			abortGmXmlHttpRequest(script.id, message.requestId);
+			return { ok: true };
 		}
 
 		default:

@@ -96,6 +96,8 @@ describe("normalizeGrants & resolveGrants", () => {
 		).toBe(false);
 		expect(needsBackgroundMessaging(["GM_addStyle", "GM_getValue"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM.setValue"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM_xmlhttpRequest"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM.xmlHttpRequest"])).toBe(true);
 	});
 });
 
@@ -276,6 +278,114 @@ window.__asyncDone = (async () => {
 				key: "seed",
 				value: 42,
 			}),
+		);
+	});
+
+	it("supports GM_xmlhttpRequest and GM.xmlHttpRequest (json, binary, document, abort, timeout)", async () => {
+		const { sendMessage } = setupMockChrome((msg) => {
+			if (msg.type === "gm_xmlhttpRequest") {
+				if (String(msg.url).includes("/json")) {
+					return {
+						ok: true,
+						status: 200,
+						statusText: "OK",
+						responseHeaders: "content-type: application/json",
+						finalUrl: msg.url,
+						mimeType: "application/json",
+						bodyText: JSON.stringify({ hello: "world" }),
+					};
+				}
+				if (String(msg.url).includes("/bin")) {
+					return {
+						ok: true,
+						status: 200,
+						statusText: "OK",
+						responseHeaders: "",
+						finalUrl: msg.url,
+						mimeType: "application/octet-stream",
+						bodyBase64: btoa("ABC"),
+					};
+				}
+				if (String(msg.url).includes("/doc")) {
+					return {
+						ok: true,
+						status: 200,
+						statusText: "OK",
+						responseHeaders: "",
+						finalUrl: msg.url,
+						mimeType: "text/html",
+						bodyText: "<h1>Parsed</h1>",
+					};
+				}
+				if (String(msg.url).includes("/timeout")) {
+					return { timedOut: true };
+				}
+			}
+			return { ok: true };
+		});
+
+		const src = `// ==UserScript==
+// @name  XHR Test
+// @match https://example.com/*
+// @grant GM_xmlhttpRequest
+// @grant GM.xmlHttpRequest
+// ==/UserScript==
+window.__xhrResult = (async () => {
+  const jsonRes = await GM.xmlHttpRequest({
+    url: "https://api.example.test/json",
+    responseType: "json",
+    context: "ctx-1",
+  });
+  const binRes = await GM.xmlHttpRequest({
+    url: "https://api.example.test/bin",
+    responseType: "arraybuffer",
+  });
+  const docRes = await GM.xmlHttpRequest({
+    url: "https://api.example.test/doc",
+    responseType: "document",
+  });
+  let timedOut = false;
+  await new Promise((resolve) => {
+    GM_xmlhttpRequest({
+      url: "https://api.example.test/timeout",
+      ontimeout: () => { timedOut = true; resolve(); },
+    });
+  });
+  let aborted = false;
+  const ctrl = GM_xmlhttpRequest({
+    url: "https://api.example.test/json",
+    onabort: () => { aborted = true; },
+  });
+  ctrl.abort();
+  return {
+    json: jsonRes.response,
+    context: jsonRes.context,
+    bytes: Array.from(new Uint8Array(binRes.response)),
+    heading: docRes.response.querySelector("h1")?.textContent,
+    timedOut,
+    aborted,
+    hasGetValue: typeof GM_getValue === "function",
+  };
+})();`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.14.0",
+			token: "tok-xhr",
+		});
+		runCode(code);
+
+		const result = await (
+			window as unknown as { __xhrResult: Promise<Record<string, unknown>> }
+		).__xhrResult;
+		expect(result.json).toEqual({ hello: "world" });
+		expect(result.context).toBe("ctx-1");
+		expect(result.bytes).toEqual([65, 66, 67]);
+		expect(result.heading).toBe("Parsed");
+		expect(result.timedOut).toBe(true);
+		expect(result.aborted).toBe(true);
+		expect(result.hasGetValue).toBe(false);
+		expect(sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "gm_xmlhttpRequest_abort" }),
 		);
 	});
 });
