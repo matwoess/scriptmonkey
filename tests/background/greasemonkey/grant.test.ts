@@ -6,9 +6,9 @@ import {
 	normalizeGrants,
 	resolveGrants,
 	wrapUserScript,
-} from "../../src/background/grant";
-import { parseMetadata } from "../../src/background/utils";
-import type { Script } from "../../src/types";
+} from "../../../src/background/greasemonkey/grant";
+import { parseMetadata } from "../../../src/background/utils";
+import type { Script } from "../../../src/types";
 
 function makeScript(source: string, overrides: Partial<Script> = {}): Script {
 	return {

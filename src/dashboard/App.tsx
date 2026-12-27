@@ -3,7 +3,10 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import CodeMirror, { type ViewUpdate } from "@uiw/react-codemirror";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { normalizeGrants, resolveGrants } from "../background/grant";
+import {
+	normalizeGrants,
+	resolveGrants,
+} from "../background/greasemonkey/grant";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { ScriptIcon } from "../components/ScriptIcon";
 import type { ExtensionMessage, Script, UpdateInfo } from "../types";

@@ -1,5 +1,5 @@
 import type { Script } from "../types";
-import { needsBackgroundMessaging } from "./grant";
+import { needsBackgroundMessaging } from "./greasemonkey/grant";
 
 const STORAGE_KEY = "scriptmonkey_scripts";
 const VALUES_KEY_PREFIX = "scriptmonkey_gm_values_";
