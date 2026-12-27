@@ -4,7 +4,7 @@ import {
 	needsBackgroundMessaging,
 	resolveGrants,
 	wrapUserScript,
-} from "./grant";
+} from "./greasemonkey/grant";
 import {
 	ensureScriptToken,
 	ensureScriptTokens,

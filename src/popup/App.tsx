@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
-import { normalizeGrants } from "../background/grant";
+import { normalizeGrants } from "../background/greasemonkey/grant";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { FeedbackIcon } from "../components/FeedbackIcon";
 import { ScriptIcon } from "../components/ScriptIcon";

@@ -1,6 +1,6 @@
-import type { Script, ScriptMeta } from "../types";
-import { USER_SCRIPT_BLOCK_REGEX } from "../utils/validation";
-import { createGmRuntime, type GmRuntimeConfig } from "./grant-runtime";
+import type { Script, ScriptMeta } from "../../types";
+import { USER_SCRIPT_BLOCK_REGEX } from "../../utils/validation";
+import { createGmRuntime, type GmRuntimeConfig } from "./runtime";
 
 const ALWAYS_AVAILABLE_GRANTS = new Set(["GM_info", "GM.info", "unsafeWindow"]);
 
