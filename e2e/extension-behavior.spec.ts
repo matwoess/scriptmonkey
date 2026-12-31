@@ -1,7 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Frame } from "@playwright/test";
+import type { BrowserContext, Frame } from "@playwright/test";
 import { expect, test } from "./fixtures";
+
+async function enableUserScripts(
+	context: BrowserContext,
+	extensionId: string,
+): Promise<void> {
+	const extPage = await context.newPage();
+	await extPage.goto(`chrome://extensions/?id=${extensionId}`);
+	const toggle = extPage.locator("#allow-user-scripts #crToggle");
+	if ((await toggle.count()) > 0) {
+		const checked = await toggle.getAttribute("aria-pressed");
+		if (checked !== "true") {
+			await toggle.click();
+		}
+	}
+	await extPage.close();
+}
 
 test.describe("Scriptmonkey Advanced E2E", () => {
 	test.beforeEach(async ({ context }) => {
@@ -836,6 +852,7 @@ console.log('downgraded');
 			"fixtures/add_button.js",
 		);
 		await page.locator("input[type='file']").setInputFiles(addBtnScript);
+		await expect(page.locator("#count")).toHaveText("1 script");
 
 		const [dashboardPage] = await Promise.all([
 			context.waitForEvent("page"),
@@ -905,5 +922,206 @@ console.log('downgraded');
 		expect(body).toMatchObject({
 			message: "Quick question about permissions",
 		});
+	});
+
+	test("should run GM_* storage, styles, menu commands, and display multi-grants", async ({
+		page,
+		extensionId,
+		context,
+	}) => {
+		await enableUserScripts(context, extensionId);
+
+		await page.goto(`chrome-extension://${extensionId}/dashboard.html`);
+		const gmMenuScript = path.join(
+			import.meta.dirname,
+			"fixtures/gm_menu_demo.js",
+		);
+		await page.locator("#file-input").setInputFiles([gmMenuScript]);
+		await expect(page.locator(".script-card")).toHaveCount(1);
+		await page
+			.locator(".script-card", { hasText: "GM Menu & Storage Demo" })
+			.click();
+
+		await expect(page.locator(".metadata-grid")).toContainText("USER_SCRIPT");
+		await expect(page.locator(".metadata-grid")).toContainText("GM_addStyle");
+		await expect(page.locator(".metadata-grid")).toContainText(
+			"GM_registerMenuCommand",
+		);
+
+		const targetPage = await context.newPage();
+		await targetPage.goto("https://example.com/gm-notes/");
+
+		const widget = targetPage.locator("#sm-gm-widget");
+		await expect(widget).toBeVisible({ timeout: 5000 });
+		await expect(targetPage.locator("#sm-gm-status")).toContainText(
+			"Scriptmonkey v1.0.0 | Visits: 1",
+		);
+		const position = await widget.evaluate(
+			(el) => getComputedStyle(el).position,
+		);
+		expect(position).toBe("fixed");
+
+		await targetPage.locator("#sm-gm-theme-toggle").click();
+		await expect(widget).toHaveClass("light");
+
+		await targetPage.reload();
+		await expect(widget).toBeVisible({ timeout: 5000 });
+		await expect(widget).toHaveClass("light");
+		await expect(targetPage.locator("#sm-gm-status")).toContainText(
+			"Visits: 2",
+		);
+
+		await targetPage.bringToFront();
+		const popupPage = await context.newPage();
+		await popupPage.goto(`chrome-extension://${extensionId}/index.html`);
+		await targetPage.bringToFront();
+		await popupPage.reload();
+
+		await expect(
+			popupPage.locator("#menu-commands-list .menu-command-btn", {
+				hasText: "Reset Visit Counter",
+			}),
+		).toBeVisible({ timeout: 5000 });
+
+		await popupPage
+			.locator("#menu-commands-list .menu-command-btn", {
+				hasText: "Reset Visit Counter",
+			})
+			.click();
+		await expect(targetPage.locator("#sm-gm-status")).toContainText(
+			"Visits: 0",
+		);
+
+		await popupPage
+			.locator("#active-list .script-info", {
+				hasText: "GM Menu & Storage Demo",
+			})
+			.click();
+		await expect(popupPage.locator("#details-modal")).toContainText(
+			"GM_addStyle",
+		);
+		await expect(popupPage.locator("#details-modal")).toContainText(
+			"GM_setValue",
+		);
+		await popupPage.close();
+		await targetPage.close();
+	});
+
+	test("should run async GM.* APIs (xmlHttpRequest, @resource, openInTab) and enforce @grant none precedence", async ({
+		page,
+		extensionId,
+		context,
+	}) => {
+		await enableUserScripts(context, extensionId);
+
+		await page.goto(`chrome-extension://${extensionId}/index.html`);
+		const asyncToolkitScript = path.join(
+			import.meta.dirname,
+			"fixtures/gm_async_toolkit.js",
+		);
+		const grantNoneScript = path.join(
+			import.meta.dirname,
+			"fixtures/gm_grant_none_check.js",
+		);
+		await page
+			.locator("input[type='file']")
+			.setInputFiles([asyncToolkitScript, grantNoneScript]);
+		await expect(page.locator("#count")).toHaveText("2 scripts");
+
+		const targetPage = await context.newPage();
+		await targetPage.goto("https://example.com/gm-async/");
+
+		const grantCheck = targetPage.locator("#sm-grant-none-result");
+		await expect(grantCheck).toBeVisible({ timeout: 5000 });
+		await expect(grantCheck).toHaveAttribute("data-has-gm-info", "true");
+		await expect(grantCheck).toHaveAttribute("data-has-unsafe-window", "true");
+		await expect(grantCheck).toHaveAttribute("data-has-set-value", "false");
+		await expect(grantCheck).toHaveAttribute("data-has-xhr", "false");
+
+		const toolkit = targetPage.locator("#sm-gm-toolkit");
+		await expect(toolkit).toBeVisible({ timeout: 5000 });
+		const toolkitPosition = await toolkit.evaluate(
+			(el) => getComputedStyle(el).position,
+		);
+		expect(toolkitPosition).toBe("fixed");
+		const resUrl = await toolkit.getAttribute("data-resource-url");
+		expect(resUrl).toContain("data:text/css");
+
+		await targetPage.locator("#sm-gm-fetch-btn").click();
+		await expect(targetPage.locator("#sm-gm-toolkit-output")).toHaveText(
+			"Pong from fixture API",
+			{ timeout: 5000 },
+		);
+
+		const [openedTab] = await Promise.all([
+			context.waitForEvent("page"),
+			targetPage.locator("#sm-gm-open-btn").click(),
+		]);
+		await expect(targetPage.locator("#sm-gm-toolkit-output")).toHaveText(
+			"Tab opened",
+		);
+		expect(openedTab.url()).toContain("https://example.com/");
+		await openedTab.close();
+		await targetPage.close();
+	});
+
+	test("should request optional notifications permission on install and toggle, keeping script disabled if denied", async ({
+		page,
+		extensionId,
+	}) => {
+		await page.goto(`chrome-extension://${extensionId}/dashboard.html`);
+
+		// Simulate the user denying Chrome's native optional-permission prompt
+		await page.evaluate(() => {
+			let calls = 0;
+			(
+				window as unknown as { __permRequestCalls: () => number }
+			).__permRequestCalls = () => calls;
+			chrome.permissions.request = (async () => {
+				calls += 1;
+				return false;
+			}) as typeof chrome.permissions.request;
+		});
+
+		const notifScript = path.join(
+			import.meta.dirname,
+			"fixtures/gm_notification_demo.js",
+		);
+		await page.locator("#file-input").setInputFiles([notifScript]);
+		await expect(page.locator(".script-card")).toHaveCount(1);
+
+		// Permission should have been requested on install, and script left disabled
+		const callsAfterInstall = await page.evaluate(() =>
+			(
+				window as unknown as { __permRequestCalls: () => number }
+			).__permRequestCalls(),
+		);
+		expect(callsAfterInstall).toBe(1);
+
+		const card = page.locator(".script-card", {
+			hasText: "GM Notification Demo",
+		});
+		await card.click();
+
+		await expect(page.locator(".editor-title-block .status-label")).toHaveText(
+			"Disabled",
+		);
+		await expect(card.locator("input[type='checkbox']")).not.toBeChecked();
+		await expect(page.locator(".metadata-grid")).toContainText(
+			"GM_notification",
+		);
+
+		// Attempting to enable should request permission again and stay disabled when denied
+		await card.locator(".toggle-slider").click();
+		const callsAfterToggle = await page.evaluate(() =>
+			(
+				window as unknown as { __permRequestCalls: () => number }
+			).__permRequestCalls(),
+		);
+		expect(callsAfterToggle).toBe(2);
+		await expect(page.locator(".editor-title-block .status-label")).toHaveText(
+			"Disabled",
+		);
+		await expect(card.locator("input[type='checkbox']")).not.toBeChecked();
 	});
 });

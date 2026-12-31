@@ -11,6 +11,20 @@ const server = http.createServer((req, res) => {
 	const urlPath = req.url ? req.url.split("?")[0] : "";
 	console.log(`[Fixture Server] Request: ${req.url ?? ""}`);
 
+	if (urlPath === "/gm-api/ping") {
+		res.writeHead(200, {
+			"Content-Type": "application/json",
+		});
+		res.end(
+			JSON.stringify({
+				ok: true,
+				message: "Pong from fixture API",
+				method: req.method,
+			}),
+		);
+		return;
+	}
+
 	let targetFile = urlPath.replace(/^\//, "");
 	if (targetFile.endsWith(".user.js")) {
 		targetFile = targetFile.replace(".user.js", ".js");
@@ -31,8 +45,11 @@ const server = http.createServer((req, res) => {
 			res.end("Not Found");
 			return;
 		}
+		const contentType = filePath.endsWith(".css")
+			? "text/css"
+			: "application/javascript";
 		res.writeHead(200, {
-			"Content-Type": "application/javascript",
+			"Content-Type": contentType,
 			"Access-Control-Allow-Origin": "*",
 		});
 		res.end(data);
