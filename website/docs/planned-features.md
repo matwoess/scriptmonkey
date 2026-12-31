@@ -5,6 +5,11 @@ sidebar_position: 6
 # Planned Features
 
 This document outlines upcoming features, enhancements, and roadmap items planned for **Scriptmonkey**.
+- **Notification about adding/updating script**:
+  - Let the user confirm the add/update action.
+- **Show problems or missing permssions for scripts**:
+  - Display an icon if a script does not work as expected or is missing permissions.
+  - Allow to re-prompt for permissions.
 - **Search for scripts**:
   - Let the user search for scripts that customize the currently open website from different sources (e.g. Greasy Fork, OpenUserJS).
   - Let the user install scripts directly from the search results or provide install instructions.
