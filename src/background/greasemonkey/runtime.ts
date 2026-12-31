@@ -55,6 +55,12 @@ export interface GmTabHandle {
 	close: () => void;
 }
 
+export interface GmMenuCommandOptions {
+	id?: string;
+	accessKey?: string;
+	autoClose?: boolean;
+}
+
 export interface GmRuntimeScope {
 	GM: Record<string, unknown>;
 	GM_info: Record<string, unknown>;
@@ -74,6 +80,12 @@ export interface GmRuntimeScope {
 		url: string,
 		options?: boolean | GmOpenInTabOptions,
 	) => GmTabHandle;
+	GM_registerMenuCommand?: (
+		caption: string,
+		onClick: () => void,
+		optionsOrAccessKey?: string | GmMenuCommandOptions,
+	) => string;
+	GM_unregisterMenuCommand?: (idOrCaption: string) => void;
 }
 
 /**
@@ -448,6 +460,86 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		return { handle, promise };
 	};
 
+	let port: chrome.runtime.Port | null = null;
+	const menuCallbacks = new Map<string, () => void>();
+	const menuCaptions = new Map<string, string>();
+	let menuSeq = 0;
+
+	const syncMenuCommands = (): void => {
+		const activePort = ensurePort();
+		if (!activePort) return;
+		activePort.postMessage({
+			__scriptmonkey: true,
+			type: "gm_syncMenuCommands",
+			scriptId: config.scriptId,
+			token: config.token,
+			commands: Array.from(menuCaptions.entries()).map(([id, caption]) => ({
+				id,
+				caption,
+			})),
+		});
+	};
+
+	const ensurePort = (): chrome.runtime.Port | null => {
+		if (port) return port;
+		try {
+			port = chrome.runtime.connect({ name: "scriptmonkey-gm" });
+			port.onMessage.addListener((raw: unknown) => {
+				if (!raw || typeof raw !== "object") return;
+				const msg = raw as { type?: string; commandId?: string };
+				if (msg.type === "gm_invokeMenuCommand" && msg.commandId) {
+					const fn = menuCallbacks.get(msg.commandId);
+					if (typeof fn === "function") fn();
+				}
+			});
+			port.onDisconnect.addListener(() => {
+				port = null;
+				if (menuCallbacks.size > 0) {
+					setTimeout(() => {
+						if (menuCallbacks.size > 0) syncMenuCommands();
+					}, 1000);
+				}
+			});
+		} catch {
+			port = null;
+		}
+		return port;
+	};
+
+	const registerMenuCommand = (
+		caption: string,
+		onClick: () => void,
+		optionsOrAccessKey?: string | GmMenuCommandOptions,
+	): string => {
+		const id =
+			optionsOrAccessKey &&
+			typeof optionsOrAccessKey === "object" &&
+			optionsOrAccessKey.id
+				? String(optionsOrAccessKey.id)
+				: `cmd-${++menuSeq}`;
+		menuCallbacks.set(id, onClick);
+		menuCaptions.set(id, String(caption));
+		syncMenuCommands();
+		return id;
+	};
+
+	const unregisterMenuCommand = (idOrCaption: string): void => {
+		const target = String(idOrCaption);
+		let id: string | null = menuCallbacks.has(target) ? target : null;
+		if (!id) {
+			for (const [key, cap] of menuCaptions.entries()) {
+				if (cap === target) {
+					id = key;
+					break;
+				}
+			}
+		}
+		if (!id) return;
+		menuCallbacks.delete(id);
+		menuCaptions.delete(id);
+		syncMenuCommands();
+	};
+
 	if (granted.has("GM.addStyle")) {
 		gm.addStyle = (css: string) => Promise.resolve(addStyle(css));
 	}
@@ -485,6 +577,22 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		gm.openInTab = (url: string, options?: boolean | GmOpenInTabOptions) =>
 			openInTab(url, options).promise;
 	}
+	if (granted.has("GM.registerMenuCommand")) {
+		gm.registerMenuCommand = (
+			caption: string,
+			onClick: () => void,
+			optionsOrAccessKey?: string | GmMenuCommandOptions,
+		) =>
+			Promise.resolve(
+				registerMenuCommand(caption, onClick, optionsOrAccessKey),
+			);
+	}
+	if (granted.has("GM.unregisterMenuCommand")) {
+		gm.unregisterMenuCommand = (idOrCaption: string) => {
+			unregisterMenuCommand(idOrCaption);
+			return Promise.resolve();
+		};
+	}
 
 	return {
 		GM: gm,
@@ -505,6 +613,12 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 			: undefined,
 		GM_openInTab: granted.has("GM_openInTab")
 			? (url, options) => openInTab(url, options).handle
+			: undefined,
+		GM_registerMenuCommand: granted.has("GM_registerMenuCommand")
+			? registerMenuCommand
+			: undefined,
+		GM_unregisterMenuCommand: granted.has("GM_unregisterMenuCommand")
+			? unregisterMenuCommand
 			: undefined,
 	};
 }

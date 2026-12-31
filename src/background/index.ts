@@ -6,6 +6,11 @@ import type {
 } from "../types";
 import { validateScriptFile } from "../utils/validation";
 import { registerUserScriptMessageListener } from "./greasemonkey/handlers";
+import {
+	clearMenuCommandsForTab,
+	getMenuCommandsForTab,
+	invokeMenuCommand,
+} from "./greasemonkey/menu";
 import { loadScripts, removeScriptValues, saveScripts } from "./storage";
 import {
 	canUseUserScripts,
@@ -97,11 +102,18 @@ async function updateAllBadges(): Promise<void> {
 }
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+	if (changeInfo.status === "loading") {
+		clearMenuCommandsForTab(tabId).catch(() => {});
+	}
 	if (changeInfo.url) {
 		updateBadgeForTab(tabId, changeInfo.url).catch(() => {});
 	} else if (changeInfo.status === "complete" && tab.url) {
 		updateBadgeForTab(tabId, tab.url).catch(() => {});
 	}
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+	clearMenuCommandsForTab(tabId).catch(() => {});
 });
 
 chrome.tabs.onActivated.addListener((activeInfo) => {
@@ -354,6 +366,18 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 			}
 			return null;
 		}
+
+		case "getMenuCommands":
+			return await getMenuCommandsForTab(message.tabId);
+
+		case "invokeMenuCommand":
+			return {
+				invoked: invokeMenuCommand(
+					message.tabId,
+					message.scriptId,
+					message.commandId,
+				),
+			};
 
 		default:
 			return null;

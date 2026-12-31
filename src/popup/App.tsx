@@ -4,7 +4,12 @@ import { normalizeGrants } from "../background/greasemonkey/grant";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { FeedbackIcon } from "../components/FeedbackIcon";
 import { ScriptIcon } from "../components/ScriptIcon";
-import type { ExtensionMessage, Script, UpdateInfo } from "../types";
+import type {
+	ExtensionMessage,
+	MenuCommand,
+	Script,
+	UpdateInfo,
+} from "../types";
 import { scriptMatchesUrl } from "../utils/matching";
 import {
 	isValidScriptExtension,
@@ -26,9 +31,9 @@ async function send<T = unknown>(message: ExtensionMessage): Promise<T> {
 	return response as T;
 }
 
-async function getCurrentTabUrl(): Promise<string> {
+async function getCurrentTab(): Promise<{ id?: number; url: string }> {
 	const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-	return tab?.url ?? "";
+	return { id: tab?.id, url: tab?.url ?? "" };
 }
 
 function isActiveOnUrl(script: Script, url: string): boolean {
@@ -40,6 +45,10 @@ export default function App() {
 	const [userScriptsAvailable, setUserScriptsAvailable] =
 		useState<boolean>(true);
 	const [currentUrl, setCurrentUrl] = useState<string>("");
+	const [currentTabId, setCurrentTabId] = useState<number | undefined>(
+		undefined,
+	);
+	const [menuCommands, setMenuCommands] = useState<MenuCommand[]>([]);
 	const [updatesById, setUpdatesById] = useState<Map<string, UpdateInfo>>(
 		new Map(),
 	);
@@ -76,8 +85,9 @@ export default function App() {
 	};
 
 	const loadData = useCallback(async () => {
-		const url = await getCurrentTabUrl();
-		setCurrentUrl(url);
+		const tab = await getCurrentTab();
+		setCurrentUrl(tab.url);
+		setCurrentTabId(tab.id);
 
 		const status = await send<{ userScriptsAvailable: boolean }>({
 			type: "getStatus",
@@ -86,7 +96,27 @@ export default function App() {
 
 		const loadedScripts = await send<Script[]>({ type: "getScripts" });
 		setScripts(loadedScripts);
+
+		if (tab.id !== undefined) {
+			const commands = await send<MenuCommand[]>({
+				type: "getMenuCommands",
+				tabId: tab.id,
+			});
+			setMenuCommands(commands ?? []);
+		} else {
+			setMenuCommands([]);
+		}
 	}, []);
+
+	const handleInvokeMenuCommand = async (command: MenuCommand) => {
+		if (currentTabId === undefined) return;
+		await send({
+			type: "invokeMenuCommand",
+			tabId: currentTabId,
+			scriptId: command.scriptId,
+			commandId: command.id,
+		});
+	};
 
 	useEffect(() => {
 		loadData().catch(console.error);
@@ -479,6 +509,32 @@ export default function App() {
 							)}
 						</div>
 					</div>
+
+					{menuCommands.length > 0 && (
+						<div id="menu-commands-section">
+							<div className="section-label">
+								<span>Script commands</span>
+								<span className="badge badge-active section-count">
+									{menuCommands.length}
+								</span>
+							</div>
+							<div className="menu-commands-list" id="menu-commands-list">
+								{menuCommands.map((cmd) => (
+									<button
+										key={`${cmd.scriptId}:${cmd.id}`}
+										type="button"
+										className="menu-command-btn"
+										onClick={() => void handleInvokeMenuCommand(cmd)}
+									>
+										<span className="menu-command-caption">{cmd.caption}</span>
+										<span className="menu-command-script">
+											{cmd.scriptName}
+										</span>
+									</button>
+								))}
+							</div>
+						</div>
+					)}
 
 					{otherScripts.length > 0 && (
 						<div id="other-section">

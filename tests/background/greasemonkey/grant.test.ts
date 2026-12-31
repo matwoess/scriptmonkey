@@ -27,16 +27,46 @@ function runCode(code: string): void {
 	globalThis.eval(code);
 }
 
+interface MockPort {
+	name: string;
+	postMessage: ReturnType<typeof vi.fn>;
+	disconnect: ReturnType<typeof vi.fn>;
+	onMessage: { addListener: (fn: (msg: unknown) => void) => void };
+	onDisconnect: { addListener: (fn: () => void) => void };
+	emitMessage: (msg: unknown) => void;
+	emitDisconnect: () => void;
+}
+
 function setupMockChrome(
 	sendHandler: (msg: Record<string, unknown>) => Promise<unknown> | unknown,
 ) {
 	const sendMessage = vi.fn(async (msg: Record<string, unknown>) =>
 		sendHandler(msg),
 	);
-	vi.stubGlobal("chrome", {
-		runtime: { sendMessage },
+	const ports: MockPort[] = [];
+	const connect = vi.fn(({ name }: { name: string }) => {
+		const msgListeners: ((msg: unknown) => void)[] = [];
+		const disconnectListeners: (() => void)[] = [];
+		const port: MockPort = {
+			name,
+			postMessage: vi.fn(),
+			disconnect: vi.fn(),
+			onMessage: { addListener: (fn) => msgListeners.push(fn) },
+			onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
+			emitMessage: (msg) => {
+				for (const fn of msgListeners) fn(msg);
+			},
+			emitDisconnect: () => {
+				for (const fn of disconnectListeners) fn();
+			},
+		};
+		ports.push(port);
+		return port;
 	});
-	return { sendMessage };
+	vi.stubGlobal("chrome", {
+		runtime: { sendMessage, connect },
+	});
+	return { sendMessage, connect, ports };
 }
 
 describe("normalizeGrants & resolveGrants", () => {
@@ -100,6 +130,8 @@ describe("normalizeGrants & resolveGrants", () => {
 		expect(needsBackgroundMessaging(["GM.xmlHttpRequest"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM_openInTab"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM.openInTab"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM_registerMenuCommand"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM.unregisterMenuCommand"])).toBe(true);
 	});
 });
 
@@ -452,5 +484,99 @@ window.__tabResult = (async () => {
 		expect(sendMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "gm_closeTab", tabId: 42 }),
 		);
+	});
+
+	it("supports GM_registerMenuCommand / GM_unregisterMenuCommand and GM.* equivalents via port", async () => {
+		const { ports } = setupMockChrome(() => ({ ok: true }));
+
+		const src = `// ==UserScript==
+// @name  Menu Test
+// @match https://example.com/*
+// @grant GM_registerMenuCommand
+// @grant GM_unregisterMenuCommand
+// @grant GM.registerMenuCommand
+// @grant GM.unregisterMenuCommand
+// ==/UserScript==
+window.__menuResult = (async () => {
+  let count = 0;
+  const id1 = GM_registerMenuCommand("Increment", () => { count += 1; });
+  const id2 = await GM.registerMenuCommand("Double", () => { count *= 2; }, { id: "custom-double" });
+  return {
+    id1,
+    id2,
+    getCount: () => count,
+    unregisterById: () => GM_unregisterMenuCommand(id1),
+    unregisterByCaption: () => GM.unregisterMenuCommand("Double"),
+    hasOpenInTab: typeof GM_openInTab === "function",
+  };
+})();`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.14.0",
+			token: "tok-menu",
+		});
+		runCode(code);
+
+		const result = await (
+			window as unknown as {
+				__menuResult: Promise<{
+					id1: string;
+					id2: string;
+					getCount: () => number;
+					unregisterById: () => void;
+					unregisterByCaption: () => Promise<void>;
+					hasOpenInTab: boolean;
+				}>;
+			}
+		).__menuResult;
+
+		expect(result.id2).toBe("custom-double");
+		expect(result.hasOpenInTab).toBe(false);
+		expect(ports).toHaveLength(1);
+		expect(ports[0].name).toBe("scriptmonkey-gm");
+		expect(ports[0].postMessage).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				__scriptmonkey: true,
+				type: "gm_syncMenuCommands",
+				token: "tok-menu",
+				commands: [
+					{ id: result.id1, caption: "Increment" },
+					{ id: "custom-double", caption: "Double" },
+				],
+			}),
+		);
+
+		ports[0].emitMessage({
+			type: "gm_invokeMenuCommand",
+			commandId: result.id1,
+		});
+		ports[0].emitMessage({
+			type: "gm_invokeMenuCommand",
+			commandId: result.id2,
+		});
+		expect(result.getCount()).toBe(2);
+
+		result.unregisterById();
+		expect(ports[0].postMessage).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				type: "gm_syncMenuCommands",
+				commands: [{ id: "custom-double", caption: "Double" }],
+			}),
+		);
+
+		await result.unregisterByCaption();
+		expect(ports[0].postMessage).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				type: "gm_syncMenuCommands",
+				commands: [],
+			}),
+		);
+
+		// Invoking after unregister should be a no-op.
+		ports[0].emitMessage({
+			type: "gm_invokeMenuCommand",
+			commandId: result.id1,
+		});
+		expect(result.getCount()).toBe(2);
 	});
 });

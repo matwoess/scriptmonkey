@@ -9,6 +9,7 @@ import {
 } from "../storage";
 import { refreshRegisteredUserScript } from "../user-script";
 import { hasAnyGrant } from "./grant";
+import { attachScriptPort, syncScriptMenuCommands } from "./menu";
 import {
 	abortGmXmlHttpRequest,
 	type GmXhrRequestMessage,
@@ -38,6 +39,11 @@ export type UserScriptGmMessage = UserScriptGmEnvelope &
 		  }
 		| { type: "gm_closeTab"; tabId?: number }
 	);
+
+interface UserScriptMenuSyncMessage extends UserScriptGmEnvelope {
+	type?: string;
+	commands?: { id: string; caption: string }[];
+}
 
 async function authorizeUserScript(
 	scriptId: string | undefined,
@@ -186,21 +192,57 @@ async function handleUserScriptMessage(
 	}
 }
 
-/** Registers the chrome.runtime.onUserScriptMessage listener for GM API calls. */
+/** Registers the chrome.runtime.onUserScriptMessage and onUserScriptConnect listeners for GM API calls. */
 export function registerUserScriptMessageListener(): void {
-	if (!chrome.runtime.onUserScriptMessage) {
-		return;
-	}
-	chrome.runtime.onUserScriptMessage.addListener(
-		(message: UserScriptGmMessage, sender, sendResponse) => {
-			handleUserScriptMessage(message, sender)
-				.then(sendResponse)
-				.catch((error: unknown) => {
-					sendResponse({
-						error: error instanceof Error ? error.message : String(error),
+	if (chrome.runtime.onUserScriptMessage) {
+		chrome.runtime.onUserScriptMessage.addListener(
+			(message: UserScriptGmMessage, sender, sendResponse) => {
+				handleUserScriptMessage(message, sender)
+					.then(sendResponse)
+					.catch((error: unknown) => {
+						sendResponse({
+							error: error instanceof Error ? error.message : String(error),
+						});
 					});
-				});
-			return true;
-		},
-	);
+				return true;
+			},
+		);
+	}
+
+	if (chrome.runtime.onUserScriptConnect) {
+		chrome.runtime.onUserScriptConnect.addListener((port) => {
+			if (port.name !== "scriptmonkey-gm") {
+				return;
+			}
+			const tabId = port.sender?.tab?.id;
+			port.onMessage.addListener((msg: UserScriptMenuSyncMessage) => {
+				if (!msg?.__scriptmonkey || msg.type !== "gm_syncMenuCommands") {
+					return;
+				}
+				void (async () => {
+					const script = await authorizeUserScript(
+						msg.scriptId,
+						msg.token,
+						port.sender?.url,
+					);
+					if (
+						!script ||
+						tabId === undefined ||
+						!hasAnyGrant(
+							script.meta.grant,
+							"GM_registerMenuCommand",
+							"GM.registerMenuCommand",
+						)
+					) {
+						port.disconnect();
+						return;
+					}
+					attachScriptPort(tabId, script.id, port);
+					if (Array.isArray(msg.commands)) {
+						await syncScriptMenuCommands(tabId, script, msg.commands);
+					}
+				})();
+			});
+		});
+	}
 }

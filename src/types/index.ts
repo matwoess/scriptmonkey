@@ -14,6 +14,13 @@ export interface ScriptMeta {
 	[key: string]: string | string[] | undefined;
 }
 
+export interface MenuCommand {
+	id: string;
+	scriptId: string;
+	scriptName: string;
+	caption: string;
+}
+
 export interface Script {
 	id: string;
 	filename: string;
@@ -43,7 +50,14 @@ export type ExtensionMessage =
 	| { type: "updateScript"; id: string }
 	| { type: "updateAllScripts" }
 	| { type: "checkForUpdates" }
-	| { type: "saveScript"; id: string; source: string };
+	| { type: "saveScript"; id: string; source: string }
+	| { type: "getMenuCommands"; tabId: number }
+	| {
+			type: "invokeMenuCommand";
+			tabId: number;
+			scriptId: string;
+			commandId: string;
+	  };
 
 export interface FeedbackPayload {
 	message: string;
