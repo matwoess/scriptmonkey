@@ -43,7 +43,7 @@ graph TD
     ServiceWorker -->|Registers Scripts| UserScriptsAPI
     UserScriptsAPI -->|Injects & Runs| MainWorld
     UserScriptsAPI -->|Injects & Runs| UserScriptWorld
-    UserScriptWorld <-->|"onUserScriptMessage (token-auth)"| ServiceWorker
+    UserScriptWorld <-->|"onUserScriptMessage & Port (token-auth)"| ServiceWorker
 
     Popup -->|Opens| FeedbackDialog
     Dashboard -->|Opens| FeedbackDialog
@@ -69,7 +69,8 @@ graph TD
 
 - Leverages Chrome's native `chrome.userScripts` API (Chrome 133+) to register and run scripts.
 - Executes `@grant none` scripts in the document's `MAIN` execution world, and isolates each script with privileged `@grant` directives in its own `USER_SCRIPT` world (`worldId`).
-- Enables `configureWorld({ worldId, messaging: true })` only for scripts whose grants require the background service worker, authorizing `chrome.runtime.onUserScriptMessage` calls with per-script session tokens, URL matching, and `@grant` checks.
+- Enables `configureWorld({ worldId, messaging: true })` only for scripts whose grants require the background service worker, authorizing `chrome.runtime.onUserScriptMessage` and `onUserScriptConnect` port calls with per-script session tokens, URL matching, and `@grant` checks.
+- Requests Chrome's optional `"notifications"` permission only when installing or enabling a script that grants `GM_notification` / `GM.notification`.
 
 ### 4. Feedback Service (`feedback-api/`)
 

@@ -300,7 +300,6 @@ function InteractiveMockup() {
 								<span>13</span>
 								<span>14</span>
 								<span>15</span>
-								<span>16</span>
 							</div>
 							<pre className={styles.codeSnippet}>
 								<code>
@@ -330,7 +329,9 @@ function InteractiveMockup() {
 										{"// @run-at       document-idle"}
 									</span>
 									{"\n"}
-									<span className={styles.cm}>{"// @grant        none"}</span>
+									<span className={styles.cm}>
+										{"// @grant        GM_addStyle"}
+									</span>
 									{"\n"}
 									<span className={styles.cm}>{"// ==/UserScript=="}</span>
 									{"\n"}
@@ -339,19 +340,12 @@ function InteractiveMockup() {
 									{"  "}
 									<span className={styles.str}>'use strict'</span>;{"\n"}
 									{"  "}
-									<span className={styles.kw}>const</span> darkCss ={" "}
+									<span className={styles.fn}>GM_addStyle</span>(
 									<span className={styles.str}>
 										`body &#123; background: #101114 !important; color: #e0e0e0
 										!important; &#125;`
 									</span>
-									;{"\n"}
-									{"  "}
-									<span className={styles.kw}>const</span> style = document.
-									<span className={styles.fn}>createElement</span>(
-									<span className={styles.str}>'style'</span>);{"\n"}
-									{"  "}style.textContent = darkCss;{"\n"}
-									{"  "}document.head.
-									<span className={styles.fn}>appendChild</span>(style);{"\n"}
+									);{"\n"}
 									{"  "}console.<span className={styles.fn}>log</span>(
 									<span className={styles.str}>
 										'[Scriptmonkey] Custom dark theme applied!'
@@ -413,7 +407,15 @@ function InteractiveMockup() {
 								</div>
 								<div className={styles.metadataRow}>
 									<span className={styles.metadataKey}>Execution World</span>
-									<span className={styles.metadataVal}>MAIN</span>
+									<span className={styles.metadataVal}>USER_SCRIPT</span>
+								</div>
+								<div className={styles.metadataRow}>
+									<span className={styles.metadataKey}>@grant</span>
+									<span
+										className={`badge badge-match ${styles.metadataBadgeVal}`}
+									>
+										GM_addStyle
+									</span>
 								</div>
 								<div className={styles.metadataRow}>
 									<span className={styles.metadataKey}>Injection Timing</span>

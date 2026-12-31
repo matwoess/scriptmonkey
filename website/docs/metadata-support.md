@@ -21,7 +21,8 @@ User scripts specify metadata headers inside a `// ==UserScript== ... // ==/User
 | `@include` | Include rule or URL pattern | **Fully supported**. Supports match patterns, wildcards (`*`), regular expressions (`/.../`), and `.tld` aliases. |
 | `@exclude` | Exclude rule or URL pattern | **Fully supported**. Overrides match and include patterns to prevent script execution on matching URLs. |
 | `@run-at` | Timing of script execution | **Supported**. `document-start` maps to `document_start`; all other values default to `document_idle`. |
-| `@grant` | Privileged `GM_*` / `GM.*` API grants | **Supported**. Multiple `@grant` lines are collected. Defaults to `none` if omitted, and `none` takes precedence if combined with other grants. Privileged grants run in a per-script isolated `USER_SCRIPT` world (`worldId`); `none` runs in `MAIN`. |
+| `@grant` | Privileged `GM_*` / `GM.*` API grants | **Fully supported**. Multiple `@grant` lines are collected. Defaults to `none` if omitted, and `none` takes precedence if combined with other grants. Privileged grants run in a per-script isolated `USER_SCRIPT` world (`worldId`); `none` runs in `MAIN`. |
+| `@resource` | Named external or `data:` resource (`@resource name url`) | **Fully supported**. Fetched and cached locally at install, save, or update for `GM_getResourceText` and `GM_getResourceURL` / `GM.getResourceUrl`. |
 | `@updateURL` | URL to fetch version metadata | **Fully supported**. Used by update check runner to inspect remote headers. |
 | `@downloadURL` | URL to download script source | **Fully supported**. Takes precedence over `@updateURL` for downloading updated source code. |
 
@@ -33,6 +34,11 @@ Both legacy (`GM_*`) and Promise-based (`GM.*`) forms are supported when explici
 - **Styles & Logging**: `GM_addStyle` / `GM.addStyle`, `GM_log` / `GM.log`.
 - **Clipboard**: `GM_setClipboard` / `GM.setClipboard`.
 - **Per-Script Storage**: `GM_getValue` / `GM.getValue`, `GM_setValue` / `GM.setValue`, `GM_deleteValue` / `GM.deleteValue`, `GM_listValues` / `GM.listValues`.
+- **Cross-Origin Network**: `GM_xmlhttpRequest` / `GM.xmlHttpRequest`.
+- **Tabs**: `GM_openInTab` / `GM.openInTab`.
+- **Menu Commands**: `GM_registerMenuCommand` / `GM.registerMenuCommand`, `GM_unregisterMenuCommand` / `GM.unregisterMenuCommand` (rendered in the extension popup for the active tab).
+- **Resources**: `GM_getResourceText` / `GM.getResourceText`, `GM_getResourceURL` / `GM.getResourceUrl`.
+- **Notifications**: `GM_notification` / `GM.notification` (uses Chrome's optional `"notifications"` permission, requested when installing or enabling a script that grants it).
 
 ## Parsed & Displayed Keys (No Active Enforcement)
 

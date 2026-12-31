@@ -5,8 +5,6 @@ sidebar_position: 6
 # Planned Features
 
 This document outlines upcoming features, enhancements, and roadmap items planned for **Scriptmonkey**.
-- **Greasemonkey / Tampermonkey `GM_*` APIs**:
-  - Expand `@grant` runtime support with `GM_xmlhttpRequest`, `GM_openInTab`, `GM_notification`, `GM_registerMenuCommand`, and `@resource` (`GM_getResourceText` / `GM_getResourceURL`).
 - **Search for scripts**:
   - Let the user search for scripts that customize the currently open website from different sources (e.g. Greasy Fork, OpenUserJS).
   - Let the user install scripts directly from the search results or provide install instructions.

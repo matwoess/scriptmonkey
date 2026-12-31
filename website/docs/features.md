@@ -10,7 +10,7 @@ This page details the technical features and capabilities supported by **Scriptm
 
 - **Native Execution**: Leverages Chrome's official `chrome.userScripts` API (Chrome 133+) to register and run user scripts without content script workarounds.
 - **Execution Worlds & `@grant` Isolation**: Runs `@grant none` scripts in the page's `MAIN` JavaScript world, and runs scripts requesting privileged `GM_*` / `GM.*` APIs in a per-script isolated `USER_SCRIPT` world (`worldId`) with least-privilege messaging.
-- **Greasemonkey / Tampermonkey APIs**: Supports `@grant` enforcement along with `GM_info` / `GM.info`, `unsafeWindow`, `GM_addStyle` / `GM.addStyle`, `GM_log` / `GM.log`, `GM_setClipboard` / `GM.setClipboard`, and per-script storage (`GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues` and `GM.*` Promise equivalents).
+- **Greasemonkey / Tampermonkey APIs**: Supports `@grant` enforcement along with `GM_info` / `GM.info`, `unsafeWindow`, `GM_addStyle` / `GM.addStyle`, `GM_log` / `GM.log`, `GM_setClipboard` / `GM.setClipboard`, per-script storage (`GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues`), cross-origin `GM_xmlhttpRequest`, `GM_openInTab`, `GM_registerMenuCommand` / `GM_unregisterMenuCommand`, `@resource` (`GM_getResourceText` / `GM_getResourceURL`), and `GM_notification` (via optional permission) in both `GM_*` and `GM.*` forms.
 - **Execution Timing**: Supports `@run-at` configurations to run scripts at `document-start` (`document_start`) or `document-idle` (`document_idle`).
 
 ## Dashboard Editor
@@ -27,6 +27,7 @@ This page details the technical features and capabilities supported by **Scriptm
 - **Badge Indicator**: Displays the number of active user scripts matching the current web page directly on the extension icon badge.
 - **Contextual Categorization**: Evaluates the active tab URL to group scripts into active scripts on the current domain versus other installed scripts.
 - **Quick Actions**: Toggle individual scripts on or off, trigger manual update checks, open the dashboard editor, or delete scripts from the popup.
+- **Script Menu Commands**: Displays commands registered via `GM_registerMenuCommand` / `GM.registerMenuCommand` for the active tab and invokes their callbacks on click.
 
 ## Pattern & Rule Matching
 
