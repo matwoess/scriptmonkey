@@ -1,6 +1,10 @@
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
-import { normalizeGrants } from "../background/greasemonkey/grant";
+import {
+	needsNotificationsPermission,
+	normalizeGrants,
+} from "../background/greasemonkey/grant";
+import { parseMetadata } from "../background/utils";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { FeedbackIcon } from "../components/FeedbackIcon";
 import { ScriptIcon } from "../components/ScriptIcon";
@@ -11,6 +15,7 @@ import type {
 	UpdateInfo,
 } from "../types";
 import { scriptMatchesUrl } from "../utils/matching";
+import { requestNotificationsPermission } from "../utils/permissions";
 import {
 	isValidScriptExtension,
 	validateScriptFile,
@@ -144,11 +149,18 @@ export default function App() {
 				}),
 			);
 
+			const needsNotif = newScripts.some((ns) =>
+				needsNotificationsPermission(parseMetadata(ns.source).grant),
+			);
+			if (needsNotif) {
+				await requestNotificationsPermission();
+			}
+
 			await send({ type: "addScripts", scripts: newScripts });
 			const loadedScripts = await send<Script[]>({ type: "getScripts" });
 			const anyActive = newScripts.some((ns) => {
 				const parsed = loadedScripts.find((s) => s.filename === ns.filename);
-				return parsed && isActiveOnUrl(parsed, currentUrl);
+				return parsed?.enabled && isActiveOnUrl(parsed, currentUrl);
 			});
 			if (anyActive) {
 				await chrome.tabs.reload();
@@ -195,8 +207,18 @@ export default function App() {
 	};
 
 	const handleToggle = async (id: string) => {
-		await send({ type: "toggleScript", id });
 		const script = scripts.find((s) => s.id === id);
+		if (
+			script &&
+			!script.enabled &&
+			needsNotificationsPermission(script.meta.grant)
+		) {
+			const granted = await requestNotificationsPermission();
+			if (!granted) {
+				return;
+			}
+		}
+		await send({ type: "toggleScript", id });
 		if (script && isActiveOnUrl(script, currentUrl)) {
 			await chrome.tabs.reload();
 		}

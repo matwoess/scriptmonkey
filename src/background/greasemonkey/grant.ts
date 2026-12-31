@@ -23,6 +23,8 @@ const BACKGROUND_MESSAGING_GRANTS = new Set([
 	"GM.registerMenuCommand",
 	"GM_unregisterMenuCommand",
 	"GM.unregisterMenuCommand",
+	"GM_notification",
+	"GM.notification",
 ]);
 
 const LEGACY_GM_PARAMS = [
@@ -39,6 +41,7 @@ const LEGACY_GM_PARAMS = [
 	"GM_unregisterMenuCommand",
 	"GM_getResourceText",
 	"GM_getResourceURL",
+	"GM_notification",
 ] as const;
 
 export interface ResolvedGrants {
@@ -108,6 +111,11 @@ export function needsBackgroundMessaging(raw?: string | string[]): boolean {
 	return Array.from(resolved.grants).some((grant) =>
 		BACKGROUND_MESSAGING_GRANTS.has(grant),
 	);
+}
+
+/** Returns true if the script requests the optional Chrome notifications permission. */
+export function needsNotificationsPermission(raw?: string | string[]): boolean {
+	return hasAnyGrant(raw, "GM_notification", "GM.notification");
 }
 
 /** Extracts the raw ==UserScript== metadata block string from script source. */

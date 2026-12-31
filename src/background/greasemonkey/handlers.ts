@@ -11,6 +11,11 @@ import { refreshRegisteredUserScript } from "../user-script";
 import { hasAnyGrant } from "./grant";
 import { attachScriptPort, syncScriptMenuCommands } from "./menu";
 import {
+	type GmNotificationMessage,
+	handleGmNotification,
+	registerNotificationListeners,
+} from "./notifications";
+import {
 	abortGmXmlHttpRequest,
 	type GmXhrRequestMessage,
 	handleGmXmlHttpRequest,
@@ -38,12 +43,17 @@ export type UserScriptGmMessage = UserScriptGmEnvelope &
 				setParent?: boolean;
 		  }
 		| { type: "gm_closeTab"; tabId?: number }
+		| ({ type: "gm_notification" } & GmNotificationMessage)
 	);
 
-interface UserScriptMenuSyncMessage extends UserScriptGmEnvelope {
-	type?: string;
-	commands?: { id: string; caption: string }[];
-}
+type UserScriptPortMessage = UserScriptGmEnvelope &
+	(
+		| {
+				type: "gm_syncMenuCommands";
+				commands?: { id: string; caption: string }[];
+		  }
+		| { type: "gm_attachPort" }
+	);
 
 async function authorizeUserScript(
 	scriptId: string | undefined,
@@ -187,6 +197,15 @@ async function handleUserScriptMessage(
 			return { ok: true };
 		}
 
+		case "gm_notification": {
+			if (
+				!hasAnyGrant(script.meta.grant, "GM_notification", "GM.notification")
+			) {
+				return { error: "GM_notification not granted." };
+			}
+			return await handleGmNotification(script, sender.tab?.id, message);
+		}
+
 		default:
 			return null;
 	}
@@ -209,14 +228,22 @@ export function registerUserScriptMessageListener(): void {
 		);
 	}
 
+	registerNotificationListeners();
+
 	if (chrome.runtime.onUserScriptConnect) {
 		chrome.runtime.onUserScriptConnect.addListener((port) => {
 			if (port.name !== "scriptmonkey-gm") {
 				return;
 			}
 			const tabId = port.sender?.tab?.id;
-			port.onMessage.addListener((msg: UserScriptMenuSyncMessage) => {
-				if (!msg?.__scriptmonkey || msg.type !== "gm_syncMenuCommands") {
+			port.onMessage.addListener((msg: UserScriptPortMessage) => {
+				if (!msg?.__scriptmonkey) {
+					return;
+				}
+				if (
+					msg.type !== "gm_syncMenuCommands" &&
+					msg.type !== "gm_attachPort"
+				) {
 					return;
 				}
 				void (async () => {
@@ -225,21 +252,37 @@ export function registerUserScriptMessageListener(): void {
 						msg.token,
 						port.sender?.url,
 					);
-					if (
-						!script ||
-						tabId === undefined ||
-						!hasAnyGrant(
-							script.meta.grant,
-							"GM_registerMenuCommand",
-							"GM.registerMenuCommand",
-						)
-					) {
+					if (!script || tabId === undefined) {
 						port.disconnect();
 						return;
 					}
-					attachScriptPort(tabId, script.id, port);
-					if (Array.isArray(msg.commands)) {
-						await syncScriptMenuCommands(tabId, script, msg.commands);
+					if (msg.type === "gm_syncMenuCommands") {
+						if (
+							!hasAnyGrant(
+								script.meta.grant,
+								"GM_registerMenuCommand",
+								"GM.registerMenuCommand",
+							)
+						) {
+							port.disconnect();
+							return;
+						}
+						attachScriptPort(tabId, script.id, port);
+						if (Array.isArray(msg.commands)) {
+							await syncScriptMenuCommands(tabId, script, msg.commands);
+						}
+					} else if (msg.type === "gm_attachPort") {
+						if (
+							!hasAnyGrant(
+								script.meta.grant,
+								"GM_notification",
+								"GM.notification",
+							)
+						) {
+							port.disconnect();
+							return;
+						}
+						attachScriptPort(tabId, script.id, port);
 					}
 				})();
 			});

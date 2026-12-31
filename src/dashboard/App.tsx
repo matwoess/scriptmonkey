@@ -4,12 +4,15 @@ import CodeMirror, { type ViewUpdate } from "@uiw/react-codemirror";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+	needsNotificationsPermission,
 	normalizeGrants,
 	resolveGrants,
 } from "../background/greasemonkey/grant";
+import { parseMetadata } from "../background/utils";
 import { FeedbackDialog } from "../components/FeedbackDialog";
 import { ScriptIcon } from "../components/ScriptIcon";
 import type { ExtensionMessage, Script, UpdateInfo } from "../types";
+import { requestNotificationsPermission } from "../utils/permissions";
 import {
 	isValidScriptExtension,
 	validateScriptFile,
@@ -276,10 +279,23 @@ export default function App() {
 
 	const handleSave = () => {
 		if (!selectedScript) return;
+		const requestPerm =
+			selectedScript.enabled &&
+			needsNotificationsPermission(parseMetadata(code).grant)
+				? requestNotificationsPermission()
+				: Promise.resolve(true);
+
 		setSaveStatus("saving");
 		setErrorMessage("");
 
-		send<Script>({ type: "saveScript", id: selectedScript.id, source: code })
+		requestPerm
+			.then(() =>
+				send<Script>({
+					type: "saveScript",
+					id: selectedScript.id,
+					source: code,
+				}),
+			)
 			.then((updatedScript) => {
 				setBaselineCode(code);
 				setSaveStatus("saved");
@@ -334,6 +350,17 @@ export default function App() {
 	}, [code, baselineCode]);
 
 	const handleToggle = async (id: string) => {
+		const script = scripts.find((s) => s.id === id);
+		if (
+			script &&
+			!script.enabled &&
+			needsNotificationsPermission(script.meta.grant)
+		) {
+			const granted = await requestNotificationsPermission();
+			if (!granted) {
+				return;
+			}
+		}
 		await send({ type: "toggleScript", id });
 		await loadData();
 		if (selectedScript && selectedScript.id === id) {
@@ -459,6 +486,13 @@ export default function App() {
 					};
 				}),
 			);
+			const needsNotif = newScripts.some((ns) =>
+				needsNotificationsPermission(parseMetadata(ns.source).grant),
+			);
+			if (needsNotif) {
+				await requestNotificationsPermission();
+			}
+
 			await send({ type: "addScripts", scripts: newScripts });
 			await loadData();
 		} catch (error) {

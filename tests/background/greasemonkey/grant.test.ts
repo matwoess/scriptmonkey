@@ -3,6 +3,7 @@ import {
 	buildGmInfo,
 	hasAnyGrant,
 	needsBackgroundMessaging,
+	needsNotificationsPermission,
 	normalizeGrants,
 	resolveGrants,
 	wrapUserScript,
@@ -136,6 +137,14 @@ describe("normalizeGrants & resolveGrants", () => {
 		expect(needsBackgroundMessaging(["GM.openInTab"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM_registerMenuCommand"])).toBe(true);
 		expect(needsBackgroundMessaging(["GM.unregisterMenuCommand"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM_notification"])).toBe(true);
+		expect(needsBackgroundMessaging(["GM.notification"])).toBe(true);
+		expect(needsNotificationsPermission(["GM_addStyle"])).toBe(false);
+		expect(needsNotificationsPermission(["none", "GM_notification"])).toBe(
+			false,
+		);
+		expect(needsNotificationsPermission(["GM_notification"])).toBe(true);
+		expect(needsNotificationsPermission(["GM.notification"])).toBe(true);
 	});
 });
 
@@ -656,5 +665,81 @@ window.__resResult = (async () => ({
 		expect(result.asyncUrl).toBe(resolved.remote.dataUrl);
 		expect(result.missing).toBeUndefined();
 		expect(result.hasXhr).toBe(false);
+	});
+
+	it("supports GM_notification and GM.notification with onclick/ondone callbacks", async () => {
+		const { sendMessage, ports } = setupMockChrome(() => ({ ok: true }));
+
+		const src = `// ==UserScript==
+// @name  Notification Test
+// @match https://example.com/*
+// @grant GM_notification
+// @grant GM.notification
+// ==/UserScript==
+window.__notifResult = (async () => {
+  let clicked = false;
+  let closedByUser = false;
+  GM_notification({
+    title: "Alert",
+    text: "Hello world",
+    onclick: () => { clicked = true; },
+    ondone: (byUser) => { closedByUser = Boolean(byUser); },
+  });
+  await GM.notification("Positional body", "Positional title");
+  return {
+    getState: () => ({ clicked, closedByUser }),
+    hasMenu: typeof GM_registerMenuCommand === "function",
+  };
+})();`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.14.0",
+			token: "tok-notif",
+		});
+		runCode(code);
+
+		const result = await (
+			window as unknown as {
+				__notifResult: Promise<{
+					getState: () => { clicked: boolean; closedByUser: boolean };
+					hasMenu: boolean;
+				}>;
+			}
+		).__notifResult;
+
+		expect(result.hasMenu).toBe(false);
+		expect(ports).toHaveLength(1);
+		expect(ports[0].postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				__scriptmonkey: true,
+				type: "gm_attachPort",
+				token: "tok-notif",
+			}),
+		);
+
+		const notifCalls = sendMessage.mock.calls.filter(
+			([m]) => m.type === "gm_notification",
+		);
+		expect(notifCalls).toHaveLength(2);
+		expect(notifCalls[0][0]).toMatchObject({
+			title: "Alert",
+			text: "Hello world",
+		});
+		expect(notifCalls[1][0]).toMatchObject({
+			title: "Positional title",
+			text: "Positional body",
+		});
+
+		const notifId = notifCalls[0][0].notificationId;
+		ports[0].emitMessage({
+			type: "gm_notificationClicked",
+			notificationId: notifId,
+		});
+		ports[0].emitMessage({
+			type: "gm_notificationClosed",
+			notificationId: notifId,
+			byUser: true,
+		});
+		expect(result.getState()).toEqual({ clicked: true, closedByUser: true });
 	});
 });

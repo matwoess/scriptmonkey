@@ -64,6 +64,16 @@ export interface GmMenuCommandOptions {
 	autoClose?: boolean;
 }
 
+export interface GmNotificationDetails {
+	text?: string;
+	title?: string;
+	image?: string;
+	silent?: boolean;
+	timeout?: number;
+	onclick?: () => void;
+	ondone?: (byUser?: boolean) => void;
+}
+
 export interface GmRuntimeScope {
 	GM: Record<string, unknown>;
 	GM_info: Record<string, unknown>;
@@ -91,6 +101,12 @@ export interface GmRuntimeScope {
 	GM_unregisterMenuCommand?: (idOrCaption: string) => void;
 	GM_getResourceText?: (name: string) => string | undefined;
 	GM_getResourceURL?: (name: string) => string | undefined;
+	GM_notification?: (
+		textOrDetails: string | GmNotificationDetails,
+		titleOrOndone?: string | ((byUser?: boolean) => void),
+		image?: string,
+		onclick?: () => void,
+	) => void;
 }
 
 /**
@@ -468,6 +484,10 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 	let port: chrome.runtime.Port | null = null;
 	const menuCallbacks = new Map<string, () => void>();
 	const menuCaptions = new Map<string, string>();
+	const notifCallbacks = new Map<
+		string,
+		{ onclick?: () => void; ondone?: (byUser?: boolean) => void }
+	>();
 	let menuSeq = 0;
 
 	const syncMenuCommands = (): void => {
@@ -485,23 +505,53 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		});
 	};
 
+	const attachNotificationPort = (): void => {
+		const activePort = ensurePort();
+		if (!activePort) return;
+		activePort.postMessage({
+			__scriptmonkey: true,
+			type: "gm_attachPort",
+			scriptId: config.scriptId,
+			token: config.token,
+		});
+	};
+
 	const ensurePort = (): chrome.runtime.Port | null => {
 		if (port) return port;
 		try {
 			port = chrome.runtime.connect({ name: "scriptmonkey-gm" });
 			port.onMessage.addListener((raw: unknown) => {
 				if (!raw || typeof raw !== "object") return;
-				const msg = raw as { type?: string; commandId?: string };
+				const msg = raw as {
+					type?: string;
+					commandId?: string;
+					notificationId?: string;
+					byUser?: boolean;
+				};
 				if (msg.type === "gm_invokeMenuCommand" && msg.commandId) {
 					const fn = menuCallbacks.get(msg.commandId);
 					if (typeof fn === "function") fn();
+				} else if (
+					msg.type === "gm_notificationClicked" &&
+					msg.notificationId
+				) {
+					const cb = notifCallbacks.get(msg.notificationId);
+					if (typeof cb?.onclick === "function") cb.onclick();
+				} else if (msg.type === "gm_notificationClosed" && msg.notificationId) {
+					const cb = notifCallbacks.get(msg.notificationId);
+					if (typeof cb?.ondone === "function") cb.ondone(Boolean(msg.byUser));
+					notifCallbacks.delete(msg.notificationId);
 				}
 			});
 			port.onDisconnect.addListener(() => {
 				port = null;
-				if (menuCallbacks.size > 0) {
+				if (menuCallbacks.size > 0 || notifCallbacks.size > 0) {
 					setTimeout(() => {
-						if (menuCallbacks.size > 0) syncMenuCommands();
+						if (menuCallbacks.size > 0) {
+							syncMenuCommands();
+						} else if (notifCallbacks.size > 0) {
+							attachNotificationPort();
+						}
 					}, 1000);
 				}
 			});
@@ -558,6 +608,53 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 	const getResourceUrl = (name: string): string | undefined => {
 		const entry = resources[String(name)];
 		return entry ? entry.dataUrl || entry.url : undefined;
+	};
+
+	const notification = (
+		textOrDetails: string | GmNotificationDetails,
+		titleOrOndone?: string | ((byUser?: boolean) => void),
+		image?: string,
+		onclick?: () => void,
+	): Promise<void> => {
+		let opts: GmNotificationDetails;
+		if (textOrDetails && typeof textOrDetails === "object") {
+			opts = { ...textOrDetails };
+			if (typeof titleOrOndone === "function" && !opts.ondone) {
+				opts.ondone = titleOrOndone;
+			}
+		} else {
+			opts = {
+				text: String(textOrDetails ?? ""),
+				title: typeof titleOrOndone === "string" ? titleOrOndone : undefined,
+				image,
+				onclick,
+			};
+		}
+
+		const notifId = `sm-notif-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+		if (
+			typeof opts.onclick === "function" ||
+			typeof opts.ondone === "function"
+		) {
+			notifCallbacks.set(notifId, {
+				onclick: opts.onclick,
+				ondone: opts.ondone,
+			});
+			attachNotificationPort();
+		}
+
+		const scriptInfo = config.gmInfo.script as { name?: string } | undefined;
+		return send({
+			type: "gm_notification",
+			notificationId: notifId,
+			text: String(opts.text ?? ""),
+			title: opts.title
+				? String(opts.title)
+				: (scriptInfo?.name ?? "Scriptmonkey"),
+			image: opts.image ? String(opts.image) : undefined,
+			silent: Boolean(opts.silent),
+			timeout: typeof opts.timeout === "number" ? opts.timeout : undefined,
+		}).then(() => {});
 	};
 
 	if (granted.has("GM.addStyle")) {
@@ -623,6 +720,9 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 	if (granted.has("GM.getResourceURL")) {
 		gm.getResourceURL = (name: string) => Promise.resolve(getResourceUrl(name));
 	}
+	if (granted.has("GM.notification")) {
+		gm.notification = notification;
+	}
 
 	return {
 		GM: gm,
@@ -655,6 +755,11 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 			: undefined,
 		GM_getResourceURL: granted.has("GM_getResourceURL")
 			? getResourceUrl
+			: undefined,
+		GM_notification: granted.has("GM_notification")
+			? (a, b, c, d) => {
+					void notification(a, b, c, d);
+				}
 			: undefined,
 	};
 }

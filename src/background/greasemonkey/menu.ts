@@ -85,11 +85,11 @@ export async function getMenuCommandsForTab(
 	return menus[String(tabId)] ?? [];
 }
 
-/** Sends an invoke command message to the script's connected port(s) on a tab. */
-export function invokeMenuCommand(
+/** Sends a payload to all connected USER_SCRIPT ports for a given tab and script. */
+export function postToScriptPorts(
 	tabId: number,
 	scriptId: string,
-	commandId: string,
+	payload: Record<string, unknown>,
 ): boolean {
 	const ports = activePorts.get(portKey(tabId, scriptId));
 	if (!ports || ports.size === 0) {
@@ -97,13 +97,22 @@ export function invokeMenuCommand(
 	}
 	for (const port of ports) {
 		try {
-			port.postMessage({
-				type: "gm_invokeMenuCommand",
-				commandId,
-			});
+			port.postMessage(payload);
 		} catch {
 			// Ignore disconnected ports.
 		}
 	}
 	return true;
+}
+
+/** Sends an invoke command message to the script's connected port(s) on a tab. */
+export function invokeMenuCommand(
+	tabId: number,
+	scriptId: string,
+	commandId: string,
+): boolean {
+	return postToScriptPorts(tabId, scriptId, {
+		type: "gm_invokeMenuCommand",
+		commandId,
+	});
 }

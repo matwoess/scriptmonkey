@@ -5,6 +5,7 @@
 	"version": "0.14.0",
 	"description": "A lightweight Manifest V3 user script manager to customize any website.",
 	"permissions": ["storage", "tabs", "userScripts"],
+	"optional_permissions": ["notifications"],
 	"host_permissions": ["<all_urls>"],
 	"background": {
 		"service_worker": "src/background/index.ts",

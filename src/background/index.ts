@@ -4,13 +4,16 @@ import type {
 	ScriptMeta,
 	UpdateInfo,
 } from "../types";
+import { hasNotificationsPermission } from "../utils/permissions";
 import { validateScriptFile } from "../utils/validation";
+import { needsNotificationsPermission } from "./greasemonkey/grant";
 import { registerUserScriptMessageListener } from "./greasemonkey/handlers";
 import {
 	clearMenuCommandsForTab,
 	getMenuCommandsForTab,
 	invokeMenuCommand,
 } from "./greasemonkey/menu";
+import { registerNotificationListeners } from "./greasemonkey/notifications";
 import { resolveScriptResources } from "./greasemonkey/resources";
 import {
 	loadScripts,
@@ -137,6 +140,36 @@ async function syncRegisteredScripts(): Promise<void> {
 
 registerUserScriptMessageListener();
 
+if (chrome.permissions?.onAdded) {
+	chrome.permissions.onAdded.addListener((added) => {
+		if (added.permissions?.includes("notifications")) {
+			registerNotificationListeners();
+		}
+	});
+}
+
+if (chrome.permissions?.onRemoved) {
+	chrome.permissions.onRemoved.addListener((removed) => {
+		if (!removed.permissions?.includes("notifications")) {
+			return;
+		}
+		void (async () => {
+			const scripts = await loadScripts();
+			let changed = false;
+			for (const script of scripts) {
+				if (script.enabled && needsNotificationsPermission(script.meta.grant)) {
+					script.enabled = false;
+					changed = true;
+				}
+			}
+			if (changed) {
+				await saveScripts(scripts);
+				await syncRegisteredScripts();
+			}
+		})();
+	});
+}
+
 chrome.runtime.onInstalled.addListener(() => {
 	setUninstallUrl();
 	syncRegisteredScripts().catch((error: unknown) => {
@@ -176,7 +209,15 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 			const scripts = await loadScripts();
 			const script = scripts.find((item) => item.id === message.id);
 			if (script) {
-				script.enabled = !script.enabled;
+				const nextEnabled = !script.enabled;
+				if (
+					nextEnabled &&
+					needsNotificationsPermission(script.meta.grant) &&
+					!(await hasNotificationsPermission())
+				) {
+					return scripts;
+				}
+				script.enabled = nextEnabled;
 				await saveScripts(scripts);
 				await syncRegisteredScripts();
 			}
@@ -193,6 +234,7 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 				validateScriptFile(entry);
 			}
 
+			const hasNotifPerm = await hasNotificationsPermission();
 			const scripts = await loadScripts();
 			for (const entry of entries) {
 				const source = entry.source.trim();
@@ -201,6 +243,8 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 				}
 
 				const meta = parseMetadata(source);
+				const canEnable =
+					!needsNotificationsPermission(meta.grant) || hasNotifPerm;
 
 				const existingIndex = meta.name
 					? scripts.findIndex(
@@ -222,6 +266,7 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 						source,
 						meta,
 						icon,
+						enabled: existing.enabled && canEnable,
 						updatedAt: Date.now(),
 					};
 					const resources = await resolveScriptResources(meta.resource);
@@ -235,7 +280,7 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 						source,
 						meta,
 						icon,
-						enabled: true,
+						enabled: canEnable,
 						createdAt: Date.now(),
 					});
 					if (meta.resource?.length) {
@@ -304,9 +349,17 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 				result.meta.icon === script.meta.icon
 					? script.icon
 					: await resolveScriptIcon(result.meta.icon);
+			const hasNotifPerm = await hasNotificationsPermission();
 			script.source = result.source;
 			script.meta = result.meta;
 			script.icon = icon;
+			if (
+				script.enabled &&
+				needsNotificationsPermission(result.meta.grant) &&
+				!hasNotifPerm
+			) {
+				script.enabled = false;
+			}
 			script.updatedAt = Date.now();
 			const resources = await resolveScriptResources(result.meta.resource);
 			await saveScriptResources(script.id, resources);
@@ -331,11 +384,15 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 				meta.icon === existing.meta.icon
 					? existing.icon
 					: await resolveScriptIcon(meta.icon);
+			const hasNotifPerm = await hasNotificationsPermission();
 			const updatedScript = {
 				...existing,
 				source,
 				meta,
 				icon,
+				enabled:
+					existing.enabled &&
+					(!needsNotificationsPermission(meta.grant) || hasNotifPerm),
 				updatedAt: Date.now(),
 			};
 			scripts[index] = updatedScript;
@@ -359,6 +416,7 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 		}
 
 		case "updateAllScripts": {
+			const hasNotifPerm = await hasNotificationsPermission();
 			const scripts = await loadScripts();
 			let changed = false;
 			for (const script of scripts) {
@@ -372,6 +430,13 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 						script.source = result.source;
 						script.meta = result.meta;
 						script.icon = icon;
+						if (
+							script.enabled &&
+							needsNotificationsPermission(result.meta.grant) &&
+							!hasNotifPerm
+						) {
+							script.enabled = false;
+						}
 						script.updatedAt = Date.now();
 						const resources = await resolveScriptResources(
 							result.meta.resource,
