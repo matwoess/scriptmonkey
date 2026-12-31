@@ -101,18 +101,20 @@ describe("parseMetadata", () => {
 		expect(meta.name).toBe("Test");
 	});
 
-	it("parses @run-at and multiple @grant fields", () => {
+	it("parses @run-at and multiple @grant and @resource fields", () => {
 		const src = `
 		// ==UserScript==
 		// @name Test Extra
 		// @run-at document-start
 		// @grant GM_xmlhttpRequest
 		// @grant GM_addStyle
+		// @resource styles https://example.com/styles.css
 		// ==/UserScript==
 		`;
 		const meta = parseMetadata(src);
 		expect(meta["run-at"]).toBe("document-start");
 		expect(meta.grant).toEqual(["GM_xmlhttpRequest", "GM_addStyle"]);
+		expect(meta.resource).toEqual(["styles https://example.com/styles.css"]);
 	});
 
 	it("parses multiple @include and @exclude tags into arrays", () => {

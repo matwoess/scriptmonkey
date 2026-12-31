@@ -24,7 +24,12 @@ export function parseMetadata(source: string): ScriptMeta {
 			matches.push(value);
 			continue;
 		}
-		if (key === "include" || key === "exclude" || key === "grant") {
+		if (
+			key === "include" ||
+			key === "exclude" ||
+			key === "grant" ||
+			key === "resource"
+		) {
 			if (!meta[key]) {
 				meta[key] = [];
 			}

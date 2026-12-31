@@ -690,6 +690,19 @@ export default function App() {
 									</div>
 								</div>
 							)}
+							{selectedScript.meta.resource &&
+								selectedScript.meta.resource.length > 0 && (
+									<div className="detail-row">
+										<span className="detail-label">Resources</span>
+										<div className="detail-val matches-list">
+											{selectedScript.meta.resource.map((r) => (
+												<code key={r} className="badge badge-match">
+													{r}
+												</code>
+											))}
+										</div>
+									</div>
+								)}
 							<div className="detail-row">
 								<span className="detail-label">Size</span>
 								<span className="detail-val">

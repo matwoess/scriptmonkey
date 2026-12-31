@@ -1,4 +1,4 @@
-import type { Script, ScriptMeta } from "../types";
+import type { CachedResource, Script, ScriptMeta } from "../types";
 import {
 	hasAnyGrant,
 	needsBackgroundMessaging,
@@ -8,6 +8,7 @@ import {
 import {
 	ensureScriptToken,
 	ensureScriptTokens,
+	loadScriptResources,
 	loadScripts,
 	loadScriptValues,
 } from "./storage";
@@ -49,21 +50,35 @@ export async function toRegisteredUserScript(
 	const extensionVersion = chrome.runtime.getManifest().version;
 
 	let initialValues: Record<string, unknown> | undefined;
-	if (
-		resolved.world === "USER_SCRIPT" &&
-		hasAnyGrant(
-			script.meta.grant,
-			"GM_getValue",
-			"GM.getValue",
-			"GM_setValue",
-			"GM.setValue",
-			"GM_deleteValue",
-			"GM.deleteValue",
-			"GM_listValues",
-			"GM.listValues",
-		)
-	) {
-		initialValues = await loadScriptValues(script.id);
+	let resources: Record<string, CachedResource> | undefined;
+	if (resolved.world === "USER_SCRIPT") {
+		if (
+			hasAnyGrant(
+				script.meta.grant,
+				"GM_getValue",
+				"GM.getValue",
+				"GM_setValue",
+				"GM.setValue",
+				"GM_deleteValue",
+				"GM.deleteValue",
+				"GM_listValues",
+				"GM.listValues",
+			)
+		) {
+			initialValues = await loadScriptValues(script.id);
+		}
+		if (
+			hasAnyGrant(
+				script.meta.grant,
+				"GM_getResourceText",
+				"GM.getResourceText",
+				"GM_getResourceURL",
+				"GM.getResourceUrl",
+				"GM.getResourceURL",
+			)
+		) {
+			resources = await loadScriptResources(script.id);
+		}
 	}
 
 	const entry: chrome.userScripts.RegisteredUserScript = {
@@ -75,6 +90,7 @@ export async function toRegisteredUserScript(
 					extensionVersion,
 					token,
 					initialValues,
+					resources,
 				}),
 			},
 		],

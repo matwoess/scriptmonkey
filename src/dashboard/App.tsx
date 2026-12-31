@@ -1483,6 +1483,19 @@ export default function App() {
 																).join(", ") || "none"}
 															</span>
 														</div>
+														{selectedScript.meta.resource &&
+															selectedScript.meta.resource.length > 0 && (
+																<div className="metadata-field">
+																	<span className="metadata-field-label">
+																		Resources
+																	</span>
+																	<span className="metadata-field-value font-mono">
+																		{Array.isArray(selectedScript.meta.resource)
+																			? selectedScript.meta.resource.join(", ")
+																			: selectedScript.meta.resource}
+																	</span>
+																</div>
+															)}
 														{selectedScript.meta.include && (
 															<div className="metadata-field">
 																<span className="metadata-field-label">

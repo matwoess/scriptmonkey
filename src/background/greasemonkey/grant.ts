@@ -1,5 +1,6 @@
-import type { Script, ScriptMeta } from "../../types";
+import type { CachedResource, Script, ScriptMeta } from "../../types";
 import { USER_SCRIPT_BLOCK_REGEX } from "../../utils/validation";
+import { parseResources } from "./resources";
 import { createGmRuntime, type GmRuntimeConfig } from "./runtime";
 
 const ALWAYS_AVAILABLE_GRANTS = new Set(["GM_info", "GM.info", "unsafeWindow"]);
@@ -36,6 +37,8 @@ const LEGACY_GM_PARAMS = [
 	"GM_openInTab",
 	"GM_registerMenuCommand",
 	"GM_unregisterMenuCommand",
+	"GM_getResourceText",
+	"GM_getResourceURL",
 ] as const;
 
 export interface ResolvedGrants {
@@ -48,6 +51,7 @@ export interface WrapUserScriptOptions {
 	extensionVersion: string;
 	token?: string;
 	initialValues?: Record<string, unknown>;
+	resources?: Record<string, CachedResource>;
 }
 
 /** Normalizes legacy string or array @grant metadata into a clean string array. */
@@ -119,6 +123,7 @@ export function buildGmInfo(
 ): Record<string, unknown> {
 	const meta: ScriptMeta = script.meta;
 	const resolved = resolveGrants(meta.grant);
+	const resources = parseResources(meta.resource);
 
 	return {
 		script: {
@@ -132,6 +137,7 @@ export function buildGmInfo(
 			includes: meta.include ?? [],
 			excludes: meta.exclude ?? [],
 			grant: resolved.isNone ? ["none"] : Array.from(resolved.grants),
+			resources: resources.map((r) => ({ name: r.name, url: r.url })),
 			"run-at": meta["run-at"] ?? "document-idle",
 		},
 		scriptMetaStr: extractMetaBlock(script.source),
@@ -173,6 +179,7 @@ ${script.source}
 		gmInfo,
 		grants: Array.from(resolved.grants),
 		initialValues: options.initialValues,
+		resources: options.resources,
 	};
 
 	const params = ["GM", "GM_info", "unsafeWindow", ...LEGACY_GM_PARAMS].join(

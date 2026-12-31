@@ -7,8 +7,12 @@ import {
 	resolveGrants,
 	wrapUserScript,
 } from "../../../src/background/greasemonkey/grant";
+import {
+	parseResources,
+	resolveScriptResources,
+} from "../../../src/background/greasemonkey/resources";
 import { parseMetadata } from "../../../src/background/utils";
-import type { Script } from "../../../src/types";
+import type { CachedResource, Script } from "../../../src/types";
 
 function makeScript(source: string, overrides: Partial<Script> = {}): Script {
 	return {
@@ -578,5 +582,79 @@ window.__menuResult = (async () => {
 			commandId: result.id1,
 		});
 		expect(result.getCount()).toBe(2);
+	});
+
+	it("parses and resolves @resource entries and exposes GM_getResourceText / GM_getResourceURL", async () => {
+		expect(
+			parseResources([
+				"css https://example.com/a.css",
+				"logo   https://example.com/logo.png ",
+				"invalidline",
+			]),
+		).toEqual([
+			{ name: "css", url: "https://example.com/a.css" },
+			{ name: "logo", url: "https://example.com/logo.png" },
+		]);
+
+		const body = new TextEncoder().encode("body { color: red; }");
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(body, {
+				status: 200,
+				headers: { "content-type": "text/css; charset=utf-8" },
+			}),
+		);
+
+		const resolved = await resolveScriptResources([
+			"inline data:text/plain;charset=utf-8,hello%20world",
+			"remote https://example.com/theme.css",
+		]);
+
+		expect(resolved.inline.text).toBe("hello world");
+		expect(resolved.inline.dataUrl).toContain("data:text/plain");
+		expect(resolved.remote.text).toBe("body { color: red; }");
+		expect(resolved.remote.mimeType).toBe("text/css");
+		expect(resolved.remote.dataUrl).toMatch(/^data:text\/css;base64,/);
+
+		const resources: Record<string, CachedResource> = {
+			theme: resolved.remote,
+		};
+
+		const src = `// ==UserScript==
+// @name     Resource Test
+// @match    https://example.com/*
+// @resource theme https://example.com/theme.css
+// @grant    GM_getResourceText
+// @grant    GM_getResourceURL
+// @grant    GM.getResourceText
+// @grant    GM.getResourceUrl
+// ==/UserScript==
+window.__resResult = (async () => ({
+  infoResources: GM_info.script.resources,
+  syncText: GM_getResourceText("theme"),
+  syncUrl: GM_getResourceURL("theme"),
+  asyncText: await GM.getResourceText("theme"),
+  asyncUrl: await GM.getResourceUrl("theme"),
+  missing: GM_getResourceText("unknown"),
+  hasXhr: typeof GM_xmlhttpRequest === "function",
+}))();`;
+
+		const code = wrapUserScript(makeScript(src), {
+			extensionVersion: "0.14.0",
+			resources,
+		});
+		runCode(code);
+
+		const result = await (
+			window as unknown as { __resResult: Promise<Record<string, unknown>> }
+		).__resResult;
+		expect(result.infoResources).toEqual([
+			{ name: "theme", url: "https://example.com/theme.css" },
+		]);
+		expect(result.syncText).toBe("body { color: red; }");
+		expect(result.syncUrl).toBe(resolved.remote.dataUrl);
+		expect(result.asyncText).toBe("body { color: red; }");
+		expect(result.asyncUrl).toBe(resolved.remote.dataUrl);
+		expect(result.missing).toBeUndefined();
+		expect(result.hasXhr).toBe(false);
 	});
 });

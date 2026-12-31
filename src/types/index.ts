@@ -9,9 +9,18 @@ export interface ScriptMeta {
 	exclude?: string[];
 	"run-at"?: string;
 	grant?: string[];
+	resource?: string[];
 	updateURL?: string;
 	downloadURL?: string;
 	[key: string]: string | string[] | undefined;
+}
+
+export interface CachedResource {
+	name: string;
+	url: string;
+	text?: string;
+	dataUrl?: string;
+	mimeType?: string;
 }
 
 export interface MenuCommand {

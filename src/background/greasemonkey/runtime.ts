@@ -1,9 +1,12 @@
+import type { CachedResource } from "../../types";
+
 export interface GmRuntimeConfig {
 	scriptId: string;
 	token: string;
 	gmInfo: Record<string, unknown>;
 	grants: string[];
 	initialValues?: Record<string, unknown>;
+	resources?: Record<string, CachedResource>;
 }
 
 export interface GmXhrResponse {
@@ -86,6 +89,8 @@ export interface GmRuntimeScope {
 		optionsOrAccessKey?: string | GmMenuCommandOptions,
 	) => string;
 	GM_unregisterMenuCommand?: (idOrCaption: string) => void;
+	GM_getResourceText?: (name: string) => string | undefined;
+	GM_getResourceURL?: (name: string) => string | undefined;
 }
 
 /**
@@ -540,6 +545,21 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 		syncMenuCommands();
 	};
 
+	const resources: Record<string, CachedResource> = Object.assign(
+		Object.create(null),
+		config.resources ?? {},
+	);
+
+	const getResourceText = (name: string): string | undefined => {
+		const entry = resources[String(name)];
+		return entry ? entry.text : undefined;
+	};
+
+	const getResourceUrl = (name: string): string | undefined => {
+		const entry = resources[String(name)];
+		return entry ? entry.dataUrl || entry.url : undefined;
+	};
+
 	if (granted.has("GM.addStyle")) {
 		gm.addStyle = (css: string) => Promise.resolve(addStyle(css));
 	}
@@ -593,6 +613,16 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 			return Promise.resolve();
 		};
 	}
+	if (granted.has("GM.getResourceText")) {
+		gm.getResourceText = (name: string) =>
+			Promise.resolve(getResourceText(name));
+	}
+	if (granted.has("GM.getResourceUrl")) {
+		gm.getResourceUrl = (name: string) => Promise.resolve(getResourceUrl(name));
+	}
+	if (granted.has("GM.getResourceURL")) {
+		gm.getResourceURL = (name: string) => Promise.resolve(getResourceUrl(name));
+	}
 
 	return {
 		GM: gm,
@@ -619,6 +649,12 @@ export function createGmRuntime(config: GmRuntimeConfig): GmRuntimeScope {
 			: undefined,
 		GM_unregisterMenuCommand: granted.has("GM_unregisterMenuCommand")
 			? unregisterMenuCommand
+			: undefined,
+		GM_getResourceText: granted.has("GM_getResourceText")
+			? getResourceText
+			: undefined,
+		GM_getResourceURL: granted.has("GM_getResourceURL")
+			? getResourceUrl
 			: undefined,
 	};
 }

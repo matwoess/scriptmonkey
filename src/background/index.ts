@@ -11,7 +11,14 @@ import {
 	getMenuCommandsForTab,
 	invokeMenuCommand,
 } from "./greasemonkey/menu";
-import { loadScripts, removeScriptValues, saveScripts } from "./storage";
+import { resolveScriptResources } from "./greasemonkey/resources";
+import {
+	loadScripts,
+	removeScriptResources,
+	removeScriptValues,
+	saveScriptResources,
+	saveScripts,
+} from "./storage";
 import {
 	canUseUserScripts,
 	syncRegisteredUserScripts as registerAllUserScripts,
@@ -217,10 +224,13 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 						icon,
 						updatedAt: Date.now(),
 					};
+					const resources = await resolveScriptResources(meta.resource);
+					await saveScriptResources(existing.id, resources);
 				} else {
+					const id = crypto.randomUUID();
 					const icon = await resolveScriptIcon(meta.icon);
 					scripts.push({
-						id: crypto.randomUUID(),
+						id,
 						filename: entry.filename,
 						source,
 						meta,
@@ -228,6 +238,10 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 						enabled: true,
 						createdAt: Date.now(),
 					});
+					if (meta.resource?.length) {
+						const resources = await resolveScriptResources(meta.resource);
+						await saveScriptResources(id, resources);
+					}
 				}
 			}
 
@@ -294,6 +308,8 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 			script.meta = result.meta;
 			script.icon = icon;
 			script.updatedAt = Date.now();
+			const resources = await resolveScriptResources(result.meta.resource);
+			await saveScriptResources(script.id, resources);
 			await saveScripts(scripts);
 			await syncRegisteredScripts();
 			return { updated: true, version: result.meta.version ?? null };
@@ -323,6 +339,8 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 				updatedAt: Date.now(),
 			};
 			scripts[index] = updatedScript;
+			const resources = await resolveScriptResources(meta.resource);
+			await saveScriptResources(existing.id, resources);
 			await saveScripts(scripts);
 			await syncRegisteredScripts();
 			return updatedScript;
@@ -334,6 +352,7 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 			);
 			await saveScripts(scripts);
 			await removeScriptValues(message.id);
+			await removeScriptResources(message.id);
 			await resetUserScriptWorld(message.id);
 			await syncRegisteredScripts();
 			return scripts;
@@ -354,6 +373,10 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
 						script.meta = result.meta;
 						script.icon = icon;
 						script.updatedAt = Date.now();
+						const resources = await resolveScriptResources(
+							result.meta.resource,
+						);
+						await saveScriptResources(script.id, resources);
 						changed = true;
 					}
 				} catch {

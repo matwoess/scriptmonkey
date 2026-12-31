@@ -1,8 +1,9 @@
-import type { Script } from "../types";
+import type { CachedResource, Script } from "../types";
 import { needsBackgroundMessaging } from "./greasemonkey/grant";
 
 const STORAGE_KEY = "scriptmonkey_scripts";
 const VALUES_KEY_PREFIX = "scriptmonkey_gm_values_";
+const RESOURCES_KEY_PREFIX = "scriptmonkey_gm_resources_";
 const SESSION_TOKENS_KEY = "scriptmonkey_gm_tokens";
 
 const valueWriteQueues = new Map<string, Promise<unknown>>();
@@ -35,6 +36,30 @@ export async function saveScriptValues(
 
 export async function removeScriptValues(scriptId: string): Promise<void> {
 	await chrome.storage.local.remove(`${VALUES_KEY_PREFIX}${scriptId}`);
+}
+
+export async function loadScriptResources(
+	scriptId: string,
+): Promise<Record<string, CachedResource>> {
+	const key = `${RESOURCES_KEY_PREFIX}${scriptId}`;
+	const data = await chrome.storage.local.get(key);
+	return (data[key] as Record<string, CachedResource> | undefined) ?? {};
+}
+
+export async function saveScriptResources(
+	scriptId: string,
+	resources: Record<string, CachedResource>,
+): Promise<void> {
+	const key = `${RESOURCES_KEY_PREFIX}${scriptId}`;
+	if (Object.keys(resources).length === 0) {
+		await chrome.storage.local.remove(key);
+		return;
+	}
+	await chrome.storage.local.set({ [key]: resources });
+}
+
+export async function removeScriptResources(scriptId: string): Promise<void> {
+	await chrome.storage.local.remove(`${RESOURCES_KEY_PREFIX}${scriptId}`);
 }
 
 export function enqueueValueWrite<T>(
